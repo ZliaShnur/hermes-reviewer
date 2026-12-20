@@ -1,0 +1,16 @@
+# ref digest tarfile where=node|docker   (tarfile relative to $HR_CACHE; digest = registry top-level digest)
+# Recorded 20 Dec 2026. where=node: imported into the kind node; where=docker: used by the docker engine.
+# Order matters for scripts/prefetch.sh only in that Envoy rows are fetched last.
+docker.io/nousresearch/hermes-agent:stable sha256:b0e5bdb038494622edd69233e3878742acd71a76627f5af0539528a54511b650 hermes-agent-b0e5bdb03849.tar where=node
+ghcr.io/kagent-dev/kagent/controller:0.10.7 sha256:5a96e98c4a86baa34490378b5feee5f22d22ac20ad615678711b2a30eb240860 oci/ghcr.io_kagent-dev_kagent_controller_0.10.7-5a96e98c4a86.tar where=node
+ghcr.io/kagent-dev/kagent/ui:0.10.7 sha256:34f2119254a25a92b4e9431d6579443155ad595acf678bd1a58955f3084d93a6 oci/ghcr.io_kagent-dev_kagent_ui_0.10.7-34f2119254a2.tar where=node
+docker.io/library/postgres:18.6-alpine3.23 sha256:f1031bf693d8d60b0a0380c51a3510607c7a93c7c1d18bf7af94a3a8dbeb40b8 oci/docker.io_library_postgres_18.6-alpine3.23-f1031bf693d8.tar where=node
+ghcr.io/berriai/litellm:v1.108.33 sha256:3cb4df70b7ef8029c6b8cbf7421b11b96e4eee9636bb8e49bdf47f4737eef35c oci/ghcr.io_berriai_litellm_v1.108.33-3cb4df70b7ef.tar where=node
+registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.15 sha256:31481ec7aaa0f41dfa051be08dd1229c33b2e81eb2c5cc6229ede91bd1f3a6f0 oci/registry.k8s.io_agent-sandbox_agent-sandbox-controller_v1.0.15-31481ec7aaa0.tar where=node
+ghcr.io/fluxcd/source-controller:v1.10.3 sha256:bd319b86a104e1e9ead3b72031f6c34effb667d05392e5ac6dda2b3ada53637d oci/ghcr.io_fluxcd_source-controller_v1.10.3-bd319b86a104.tar where=node
+ghcr.io/fluxcd/kustomize-controller:v1.10.3 sha256:1602681c9415de22d3dd9164b9e12713716e82856e1010c383b5f6dd3d5ccf4d oci/ghcr.io_fluxcd_kustomize-controller_v1.10.3-1602681c9415.tar where=node
+ghcr.io/fluxcd/helm-controller:v1.7.3 sha256:c242ddc0cc273b3c9c40081e67245c5f3e943f24276792938a3185418f9d4ebd oci/ghcr.io_fluxcd_helm-controller_v1.7.3-c242ddc0cc27.tar where=node
+docker.io/library/registry:3 sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a oci/docker.io_library_registry_3-5899cc96578f.tar where=docker
+docker.io/library/python:3.13-alpine sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e oci/docker.io_library_python_3.13-alpine-2dafa4c95926.tar where=docker
+docker.io/envoyproxy/gateway:v1.10.1 sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd oci/docker.io_envoyproxy_gateway_v1.10.1-2a44052a88f0.tar where=node
+docker.io/envoyproxy/envoy:distroless-v1.40.2 sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded oci/docker.io_envoyproxy_envoy_distroless-v1.40.2-09ca6f2140a6.tar where=node

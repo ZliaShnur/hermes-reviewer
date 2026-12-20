@@ -32,5 +32,23 @@ time: third-party images use tag + `imagePullPolicy: IfNotPresent` with the dige
 | Registry | `docker.io/library/registry:3` | | digest recorded at fetch time (`bootstrap/images.lock`) |
 | helm | v3.19.0 | | push only; sha256 recorded at fetch time (`bootstrap/tools.lock`) |
 
+## Recorded at fetch time (20 Dec 2026, `scripts/prefetch.sh`)
+
+| Artifact | Reference | Digest / sha256 |
+|---|---|---|
+| Flux controllers (from `flux install --export --version=v2.10.2`) | `ghcr.io/fluxcd/source-controller:v1.10.3` | `sha256:bd319b86a104e1e9ead3b72031f6c34effb667d05392e5ac6dda2b3ada53637d` |
+| | `ghcr.io/fluxcd/kustomize-controller:v1.10.3` | `sha256:1602681c9415de22d3dd9164b9e12713716e82856e1010c383b5f6dd3d5ccf4d` |
+| | `ghcr.io/fluxcd/helm-controller:v1.7.3` | `sha256:c242ddc0cc273b3c9c40081e67245c5f3e943f24276792938a3185418f9d4ebd` |
+| agent-sandbox controller | `registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.15` | `sha256:31481ec7aaa0f41dfa051be08dd1229c33b2e81eb2c5cc6229ede91bd1f3a6f0` |
+| agent-sandbox manifest | v1.0.15 `sandbox-with-extensions.yaml` | `sha256:96f2fdcbb84597aebf74dfeff190cb14e1c73ac249f52f01e13d64e99c7ca360`. The release has no `manifest.yaml` asset, so the core manifest is `sandbox-with-extensions.yaml`. |
+| Registry | `docker.io/library/registry:3` | `sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a` (amd64 manifest `sha256:d0fc43ca211844e3b8a41aed0c6c5c98306d4766d550d105e75b76b4a3a7c684`) |
+| helm | v3.19.0 `helm-v3.19.0-linux-amd64.tar.gz` | `sha256:a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496` (matches get.helm.sh .sha256sum) |
+| flux CLI | v2.10.2 `flux_2.10.2_linux_amd64.tar.gz` | `sha256:bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544` (matches the release checksums) |
+| sops | v3.13.3 `sops-v3.13.3.linux.amd64` | `sha256:e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b` (matches the release checksums) |
+| age | v1.3.2 `age-v1.3.2-linux-amd64.tar.gz` | `sha256:cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10` (no published checksum file) |
+| Envoy Gateway chart | `oci://docker.io/envoyproxy/gateway-helm` v1.10.1 | tgz `sha256:dfbd40989c21e3a75434e45c5bbf0ecd4cdf5a05443861eaa4f1d80782cc3148` (OCI manifest `sha256:5f9c690878489c3560d841a73a9d1228ed6616bbb4e40844aee9a853e0fdee9a`) |
+| Envoy Gateway | `docker.io/envoyproxy/gateway:v1.10.1` | `sha256:2a44052a88f02ae07e693543b19f88a8b800e6487433b9ec63d3eefff05cf9fd` |
+| Envoy Proxy | `docker.io/envoyproxy/envoy:distroless-v1.40.2` | `sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded`. The chart values leave `global.images.envoyProxy.image` empty (default built into the control plane), so the tag is the default compiled into the gateway v1.10.1 binary. |
+
 Exact digests and sha256 sums of everything fetched are in `bootstrap/images.lock`, `bootstrap/charts.lock` and
 `bootstrap/tools.lock`.

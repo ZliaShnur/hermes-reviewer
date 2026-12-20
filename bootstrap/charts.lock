@@ -1,0 +1,4 @@
+# name version sha256 source   (file $HR_CACHE/charts/<name>-<version>.tgz)
+kagent-crds 0.10.7 sha256:7b9ba6ab3f7d31ea433181ea4caab4b7fd3d55e2ca5c958e8dc634599ffe8356 oci://ghcr.io/kagent-dev/kagent/helm/kagent-crds
+kagent 0.10.7 sha256:557452eadd4df708a2a3ab80bc65921cc702b59c1891d06a0cda43b7d1cf125d oci://ghcr.io/kagent-dev/kagent/helm/kagent
+gateway-helm v1.10.1 sha256:dfbd40989c21e3a75434e45c5bbf0ecd4cdf5a05443861eaa4f1d80782cc3148 oci://docker.io/envoyproxy/gateway-helm
