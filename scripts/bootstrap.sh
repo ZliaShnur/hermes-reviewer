@@ -333,7 +333,9 @@ phase_flux() {
 }
 
 # ---------------------------------------------------------------- wait
-ks_expected() { cat "$HR_ROOT"/clusters/local/*.yaml 2>/dev/null | grep -c '^kind: Kustomization'; }
+# Flux Kustomization docs in clusters/local/*.yaml (not the kustomize.config.k8s.io resource list there);
+# ks_pending adds 1 for flux-system itself
+ks_expected() { cat "$HR_ROOT"/clusters/local/*.yaml 2>/dev/null | grep -c '^apiVersion: kustomize\.toolkit\.fluxcd\.io/'; }
 ks_pending() { # prints the Kustomizations not yet Ready; 0 when all expected ones exist and are Ready
   local rows want have pend
   rows="$(kc -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io \
