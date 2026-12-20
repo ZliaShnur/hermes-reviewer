@@ -1,0 +1,7 @@
+# Never commit run output, keys, decrypted secrets or token env files.
+out/
+*.agekey
+*.key
+*.dec.yaml
+tokens.env
+/charts-cache/

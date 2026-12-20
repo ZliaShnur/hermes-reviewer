@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Refuse every push while the secret scan reports a hit (installed via: git config core.hooksPath .githooks).
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
+cat >/dev/null  # refs on stdin are not needed: the scan covers the whole working copy
+bash "$root/scripts/secret-scan.sh" || { echo "pre-push: secret scan failed, push refused" >&2; exit 1; }
