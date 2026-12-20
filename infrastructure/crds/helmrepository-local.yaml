@@ -1,0 +1,12 @@
+# Local OCI chart registry (container kind-registry on the kind network, plain HTTP).
+# scripts/bootstrap.sh pushes the charts from bootstrap/charts.lock here; nothing is pulled from the internet.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: local-charts
+  namespace: flux-system
+spec:
+  type: oci
+  interval: 10m0s
+  url: oci://172.30.255.250:5000/charts
+  insecure: true

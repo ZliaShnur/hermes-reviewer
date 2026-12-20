@@ -56,16 +56,20 @@ planted_ok() {
 }
 planted_ok; verdict "secret scan catches a planted ghp_ token" $?
 
-# 5. plaintext secrets/ file (no sops: / mac:)
+# 5. plaintext secrets/ file (no sops: / mac:), and a fake *.sops.yaml with sops:/mac: lines but a plaintext data value
 printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: demo\nstringData:\n  token: not-a-real-value\n' >"$T/secrets/plain.yaml"
+printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: demo\ndata:\n  token: bm90LWEtcmVhbC12YWx1ZQ==\nsops:\n  mac: fake\n' >"$T/secrets/fake.sops.yaml"
 plain_ok() {
   local o rc
   [[ -f $SCAN ]] || return 1
   o="$(bash "$SCAN" "$T/secrets/plain.yaml" 2>&1)"; rc=$?
   echo "$o" >>"$DET"
-  [[ $rc == 1 ]] && grep -q '^FAIL: secret scan: .*plain.yaml' <<<"$o"
+  [[ $rc == 1 ]] && grep -q '^FAIL: secret scan: .*plain.yaml' <<<"$o" || return 1
+  o="$(bash "$SCAN" "$T/secrets/fake.sops.yaml" 2>&1)"; rc=$?
+  echo "$o" >>"$DET"
+  [[ $rc == 1 ]] && grep -q '^FAIL: secret scan: .*fake.sops.yaml:secrets-plaintext-value' <<<"$o"
 }
-plain_ok; verdict "secret scan catches a plaintext secrets/ file" $?
+plain_ok; verdict "secret scan catches a plaintext secrets/ file (plain and fake-sops)" $?
 rm -rf "$T"
 
 # 6. .gitignore

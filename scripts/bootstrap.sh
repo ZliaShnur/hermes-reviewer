@@ -3,9 +3,11 @@
 # offline image load. Images and charts come from $HR_CACHE only (scripts/prefetch.sh fills it).
 # Usage: bash scripts/bootstrap.sh --repo OWNER/NAME --pat-file PATH [--gvisor-platform ptrace|systrap]
 #                                  [--until cluster|flux] [--only PHASE]
-#   Phases, in order: prereq gvisor network cluster relay registry images   (--until cluster stops after images)
-#   --only PHASE runs that phase alone. --repo / --pat-file are only required when a phase that needs GitHub runs
-#   (today: prereq, which only checks that the PAT file is readable; its content is never read here).
+#   Phases, in order: prereq gvisor network cluster relay registry images secrets flux wait
+#   (--until cluster stops after images; --until flux, the default, runs all of them)
+#   --only PHASE runs that phase alone. --repo / --pat-file are only required when a phase that needs them runs
+#   (prereq: only checks that the PAT file is readable; secrets: reads it at run time into github-pat, never prints it;
+#   flux: --repo for the fork rewrite).
 # Results: out/bootstrap-results.txt (PASS/FAIL/INFO/STOP), details out/bootstrap-details.log,
 #          one line per run in out/facts/bootstrap-runs.log (used by tests/check-cluster.sh for the idempotency check).
 set -u
@@ -13,6 +15,7 @@ HR_NAME=bootstrap
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$HR_ROOT/scripts/lib/locks.sh"
 source "$HR_ROOT/scripts/lib/load-images.sh"
+source "$HR_ROOT/scripts/lib/secrets.sh"
 
 REPO=""; PAT_FILE=""; UNTIL=""; ONLY=""
 GVISOR_PLATFORM="${GVISOR_PLATFORM:-ptrace}"
@@ -44,8 +47,8 @@ done
 # Phase list. Later tasks extend it:
 #   T6: insert "build" between "registry" and "images" (phase_build, see the marked spot below).
 #   T4: append "secrets flux wait" after "images" (and add them to GH_PHASES if they talk to GitHub).
-PHASES=(prereq gvisor network cluster relay registry images)
-GH_PHASES=" prereq "          # phases that need --repo / --pat-file
+PHASES=(prereq gvisor network cluster relay registry images secrets flux wait)
+GH_PHASES=" prereq secrets flux "          # phases that need --repo / --pat-file
 declare -A UNTIL_LAST=([cluster]=images [flux]="${PHASES[-1]}")
 
 if [[ -n $ONLY ]]; then
@@ -68,6 +71,7 @@ CLUSTER_ACTION="none"
 on_exit() {
   local rc=$? created
   rm -rf "$WORK"
+  secrets_cleanup
   created="$(timeout 15 docker inspect "$HR_NODE" -f '{{.Created}}' 2>/dev/null)"
   echo "$(date -Is) rc=$rc phases=$(IFS=,; echo "${RUN[*]:-}") until=${UNTIL:-} only=${ONLY:-} cluster=$CLUSTER_ACTION node_created=${created:-none}" \
     >>"$OUT_DIR/facts/bootstrap-runs.log"
@@ -275,6 +279,81 @@ phase_images() {
     read -r ref d tar <<<"$hermes"
     check "Hermes on node as $ref and $HR_HERMES_PINNED (digest ${d:7:12})" load_hermes "$ref" "$d" "$tar"
   fi
+}
+
+# ---------------------------------------------------------------- secrets (scripts/lib/secrets.sh)
+phase_secrets() {
+  step "secrets (age key, .sops.yaml, secrets/*.sops.yaml)"
+  secrets_run
+}
+
+# ---------------------------------------------------------------- flux
+GOTK_DIR="$HR_ROOT/clusters/local/flux-system"
+UPSTREAM_URL="https://github.com/ZliaShnur/hermes-reviewer"
+flux_repo_rewrite() { # fork: point the GitRepository (and GITHUB_REPO of app-review, once it exists) at --repo
+  local url="https://github.com/$REPO" f="$HR_ROOT/clusters/local/apps.yaml"
+  if ! grep -qx "  url: $url" "$GOTK_DIR/gotk-sync.yaml"; then
+    sed -i -E "s|^  url: https://github.com/.*$|  url: $url|" "$GOTK_DIR/gotk-sync.yaml"
+    info "flux" "gotk-sync.yaml url rewritten to $url"
+  fi
+  if [[ -f $f ]] && grep -qE '^ +GITHUB_REPO: ' "$f" && ! grep -qE "^ +GITHUB_REPO: \"?$REPO\"?\$" "$f"; then
+    sed -i -E "s|^( +GITHUB_REPO: ).*$|\1$REPO|" "$f"; info "flux" "apps.yaml GITHUB_REPO rewritten to $REPO"
+  fi
+  grep -qx "  url: $url" "$GOTK_DIR/gotk-sync.yaml"
+}
+flux_components_apply() {
+  timeout 300 kubectl --context "$HR_CONTEXT" apply --server-side --force-conflicts -f "$GOTK_DIR/gotk-components.yaml"
+}
+flux_rollout() {
+  local d
+  for d in source-controller kustomize-controller helm-controller; do
+    timeout 320 kubectl --context "$HR_CONTEXT" -n flux-system rollout status "deploy/$d" --timeout=300s || return 1
+  done
+}
+sops_age_apply() { # the private key goes from the file through a pipe into the cluster; never into Git or a log
+  timeout 30 kubectl --context "$HR_CONTEXT" -n flux-system create secret generic sops-age \
+      --from-file=age.agekey="$AGE_KEY" --dry-run=client -o yaml 2>/dev/null \
+    | timeout 30 kubectl --context "$HR_CONTEXT" apply -f - 2>&1 | grep -v -i 'age-secret'
+  [[ ${PIPESTATUS[0]} == 0 && ${PIPESTATUS[1]} == 0 ]]
+}
+flux_sync_apply() { kc apply -f "$GOTK_DIR/gotk-sync.yaml"; }
+phase_flux() {
+  step "flux (Flux v2.10.2: source, kustomize, helm controllers)"
+  check "hr_up: cluster reachable before Flux" hr_up || stop "flux: cluster $HR_CLUSTER is not up"
+  [[ -s $AGE_KEY ]] || stop "flux: $AGE_KEY missing (run the secrets phase)"
+  check "gotk-sync.yaml points at https://github.com/$REPO" flux_repo_rewrite
+  check "Flux components applied (server-side)" flux_components_apply || stop "flux: components not applied"
+  check "Flux controllers rolled out" flux_rollout || stop "flux: controllers not ready"
+  check "Secret flux-system/sops-age created from the age key" sops_age_apply || stop "flux: sops-age"
+  check "GitRepository + Kustomization flux-system applied" flux_sync_apply
+  if [[ -n "$(timeout 30 git -c safe.directory="$HR_ROOT" -C "$HR_ROOT" status --porcelain -- secrets .sops.yaml clusters 2>/dev/null)" ]]; then
+    echo "NEXT: git add secrets .sops.yaml clusters && git commit && git push, bootstrap waits"
+    info "flux" "NEXT: git add secrets .sops.yaml clusters && git commit && git push, bootstrap waits"
+  fi
+}
+
+# ---------------------------------------------------------------- wait
+ks_expected() { cat "$HR_ROOT"/clusters/local/*.yaml 2>/dev/null | grep -c '^kind: Kustomization'; }
+ks_pending() { # prints the Kustomizations not yet Ready; 0 when all expected ones exist and are Ready
+  local rows want have pend
+  rows="$(kc -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io \
+          -o jsonpath='{range .items[*]}{.metadata.name}={.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}' 2>/dev/null)"
+  want=$(( $(ks_expected) + 1 )); have="$(grep -c . <<<"$rows")"
+  pend="$(grep -v '=True$' <<<"$rows" | cut -d= -f1 | tr '\n' ' ')"
+  (( have < want )) && pend="${pend}(only $have of $want Kustomizations exist)"
+  echo "$pend"; [[ -z ${pend// /} ]]
+}
+phase_wait() {
+  step "wait (all Flux Kustomizations Ready, <= 20 min)"
+  local t0=$SECONDS pend last=""
+  while :; do
+    pend="$(ks_pending)" && break
+    (( SECONDS - t0 >= 1200 )) && break
+    [[ $pend != "$last" ]] && { echo "waiting for: $pend ($((SECONDS - t0))s)"; last="$pend"; }
+    sleep 15
+  done
+  if [[ -z ${pend// /} ]]; then _rec PASS "all Flux Kustomizations Ready after $((SECONDS - t0))s"
+  else info "wait" "still pending after $((SECONDS - t0))s: $pend"; _rec FAIL "all Flux Kustomizations Ready within 20 min"; fi
 }
 
 for p in "${RUN[@]}"; do "phase_$p"; done

@@ -1,0 +1,25 @@
+# flux-system comes from gotk-components.yaml; agent-sandbox-system from the vendored agent-sandbox manifest (infra).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kagent
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hermes-review
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: review
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: llm-gateway
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: envoy-gateway-system

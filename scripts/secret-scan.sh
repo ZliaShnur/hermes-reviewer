@@ -40,7 +40,20 @@ for f in "${FILES[@]}"; do
   esac
   # secrets/*.yaml must be SOPS-encrypted (sops: and mac: present)
   if [[ $p =~ (^|/)secrets/[^/]+\.ya?ml$ && -f $f ]]; then
-    grep -qE '^sops:' "$f" && grep -qE '^[[:space:]]+mac:' "$f" || fail "$p" "secrets-not-sops-encrypted"
+    if [[ $p =~ (^|/)secrets/kustomization\.ya?ml$ ]]; then
+      # the kustomize resource list is the one plain file allowed there. Allowlist: every non-blank, non-comment
+      # line is apiVersion, kind Kustomization, resources: or "  - <name>.sops.yaml" (no ---, no generators)
+      if ! grep -qx 'kind: Kustomization' "$f" \
+         || grep -vE '^[[:space:]]*(#.*)?$' "$f" \
+            | grep -qvxE 'apiVersion: kustomize\.config\.k8s\.io/v1beta1|kind: Kustomization|resources:|  - [A-Za-z0-9._-]+\.sops\.yaml'; then
+        fail "$p" "secrets-kustomization-not-plain-list"
+      fi
+    else
+      grep -qE '^sops:' "$f" && grep -qE '^[[:space:]]+mac:' "$f" || fail "$p" "secrets-not-sops-encrypted"
+      # every data/stringData value must be an ENC[AES256_GCM,...] string (fake sops:/mac: lines are not enough)
+      awk '/^(data|stringData):/{d=1;next} /^[^ ]/{d=0} d && /^[ ]+[^ ]/{n++; sub(/^[ ]+[^:]+:[ ]*/,""); if ($0 !~ /^ENC\[AES256_GCM,/) bad++}
+           END{exit !(n>0 && bad==0)}' "$f" || fail "$p" "secrets-plaintext-value"
+    fi
   fi
 done
 

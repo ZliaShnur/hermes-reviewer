@@ -6,3 +6,4 @@ out/
 tokens.env
 /charts-cache/
 __pycache__/
+secrets/.tmp-*

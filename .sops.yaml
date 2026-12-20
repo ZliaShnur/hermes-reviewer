@@ -1,0 +1,7 @@
+# SOPS rules for secrets/*.sops.yaml. Only data/stringData values are encrypted.
+# The age recipient below is PUBLIC; the private key stays in /var/lib/hermes-reviewer/age.agekey (never in Git).
+# scripts/bootstrap.sh writes this file (phase secrets).
+creation_rules:
+  - path_regex: (^|/)secrets/[^/]+\.sops\.yaml$
+    encrypted_regex: ^(data|stringData)$
+    age: age1paaxz3zhx3ddza6senlaqvylfntjuajpls4acnvwetceqpmudegqfhscg2

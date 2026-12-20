@@ -1,0 +1,8 @@
+# Root of what Flux reconciles (Kustomization flux-system, path ./clusters/local).
+# Order: crds -> infra -> secrets -> app-* -> policies / entry (dependsOn in each file).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux-system
+  - crds.yaml
+  - secrets.yaml
