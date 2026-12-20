@@ -1,0 +1,32 @@
+# One-node kind cluster `hermes` with the gVisor runtime and one entry port on 127.0.0.1.
+# Entry port 18080: with WSL mirrored networking, WSL and Windows share 127.0.0.1, and 8080 is already taken on Windows.
+# gVisor reads its options (platform, default ptrace) from /etc/hermes-reviewer/runsc.toml, which scripts/bootstrap.sh
+# renders from bootstrap/runsc.toml.tmpl. kind needs absolute host paths, so the paths below are fixed.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: hermes
+containerdConfigPatches:
+- |-
+  [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc]
+    runtime_type = "io.containerd.runsc.v1"
+  [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc.options]
+    TypeUrl = "io.containerd.runsc.v1.options"
+    ConfigPath = "/etc/containerd/runsc.toml"
+nodes:
+- role: control-plane
+  image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  extraMounts:
+  - hostPath: /usr/local/bin/runsc
+    containerPath: /usr/local/bin/runsc
+  - hostPath: /usr/local/bin/containerd-shim-runsc-v1
+    containerPath: /usr/local/bin/containerd-shim-runsc-v1
+  - hostPath: /usr/local/bin/gvisor-bin
+    containerPath: /usr/local/bin/gvisor-bin
+  - hostPath: /etc/hermes-reviewer/runsc.toml
+    containerPath: /etc/containerd/runsc.toml
+    readOnly: true
+  extraPortMappings:
+  - containerPort: 30080
+    hostPort: 18080
+    listenAddress: "127.0.0.1"
+    protocol: TCP

@@ -1,0 +1,5 @@
+# gVisor options for the containerd shim inside the kind node. scripts/bootstrap.sh renders this file to
+# /etc/hermes-reviewer/runsc.toml (mounted at /etc/containerd/runsc.toml in the node).
+# GVISOR_PLATFORM defaults to ptrace: the systrap platform fails on the WSL2 kernel ("creating process: out of memory").
+[runsc_config]
+  platform = "${GVISOR_PLATFORM}"

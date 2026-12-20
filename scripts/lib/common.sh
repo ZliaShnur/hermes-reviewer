@@ -64,9 +64,13 @@ end_stage() {
   (( f == 0 )) || stop "stage $STAGE had $f FAIL line(s); later stages would be void (see out/$HR_NAME-details.log)."
 }
 
-# hr_up: bring the kind node, the local registry and the model relay back, then wait <=180 s for the API
-# (/readyz), CoreDNS Ready and the kubernetes.default Service answering through the API
-# (spike lesson: DNS/Service lag after a WSL restart). Returns 1 on timeout.
+# hr_up: bring the kind node, the local registry and the model relay back, then wait <=180 s in total for the API
+# (/readyz), CoreDNS Ready and a real kubernetes.default lookup from inside the cluster
+# (DNS/Service lag after a WSL restart). Returns 1 on timeout or when the node container does not exist.
+# The lookup runs in a short-lived probe pod on an image bootstrap already loaded onto the node
+# (images.lock row postgres:18.6-alpine3.23: musl getent + busybox nslookup), imagePullPolicy Never, deleted afterwards.
+HR_PROBE_IMAGE="${HR_PROBE_IMAGE:-docker.io/library/postgres:18.6-alpine3.23}"
+HR_PROBE_POD="${HR_PROBE_POD:-hr-dns-probe}"
 _hr_kc() { timeout 15 kubectl --context "$HR_CONTEXT" "$@"; }
 _hr_ready() {
   _hr_kc get --raw /readyz >/dev/null || return 1
@@ -76,11 +80,33 @@ _hr_ready() {
     -o jsonpath='{.items[*].endpoints[*].addresses[*]}' | grep -q . || return 1
   _hr_kc get --raw /api/v1/namespaces/default/services/kubernetes >/dev/null
 }
+_hr_probe_rm() { _hr_kc -n default delete pod "$HR_PROBE_POD" --ignore-not-found --now --wait=true >/dev/null 2>&1; }
+_hr_probe() { # one attempt, <= ~60 s
+  local rc=1
+  _hr_probe_rm
+  if _hr_kc -n default run "$HR_PROBE_POD" --image="$HR_PROBE_IMAGE" --image-pull-policy=Never --restart=Never \
+       --labels=app.kubernetes.io/part-of=hermes-reviewer --command -- \
+       sh -c 'getent hosts kubernetes.default || nslookup kubernetes.default.svc.cluster.local'; then
+    timeout 35 kubectl --context "$HR_CONTEXT" -n default wait "pod/$HR_PROBE_POD" \
+      --for=jsonpath='{.status.phase}'=Succeeded --timeout=30s && rc=0
+    _hr_kc -n default logs "$HR_PROBE_POD" 2>&1 | head -5
+    (( rc == 0 )) || _hr_kc -n default get pod "$HR_PROBE_POD" -o jsonpath='{.status.phase} {.status.containerStatuses[0].state}{"\n"}'
+  fi
+  _hr_probe_rm
+  return $rc
+}
 hr_up() {
-  docker start "$HR_NODE" kind-registry >/dev/null 2>&1 || true
-  systemctl start hermes-ollama-relay >/dev/null 2>&1 || true
-  if wait_for 180 5 _hr_ready; then info "hr_up" "cluster ready after ${WAITED}s"; return 0; fi
-  info "hr_up" "cluster not ready after ${WAITED}s"; return 1
+  local t0=$SECONDS left
+  if ! timeout 15 docker inspect "$HR_NODE" >/dev/null 2>&1; then info "hr_up" "node container $HR_NODE does not exist"; return 1; fi
+  timeout 60 docker start "$HR_NODE" kind-registry >/dev/null 2>&1 || true
+  timeout 30 systemctl start hermes-ollama-relay >/dev/null 2>&1 || true
+  if ! wait_for 180 5 _hr_ready; then info "hr_up" "API/CoreDNS not ready after $((SECONDS - t0))s"; return 1; fi
+  left=$(( 180 - (SECONDS - t0) )); (( left < 5 )) && left=5
+  if wait_for "$left" 5 _hr_probe; then
+    info "hr_up" "cluster ready after $((SECONDS - t0))s (kubernetes.default resolved from pod $HR_PROBE_POD on $HR_PROBE_IMAGE)"
+    return 0
+  fi
+  info "hr_up" "kubernetes.default not resolved from a pod after $((SECONDS - t0))s (probe image $HR_PROBE_IMAGE)"; return 1
 }
 
 summary() {

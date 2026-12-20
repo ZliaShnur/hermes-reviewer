@@ -1,0 +1,13 @@
+[Unit]
+Description=hermes-reviewer: relay the fixed cluster address 172.30.0.1:11435 to the host Ollama (127.0.0.1:11434, mirrored networking)
+After=docker.service
+Wants=docker.service
+
+[Service]
+# Port 11435, not 11434: under mirrored networking Windows and WSL share ports, and Windows Ollama already holds 11434.
+ExecStart=/usr/bin/socat TCP-LISTEN:11435,bind=172.30.0.1,fork,reuseaddr TCP:127.0.0.1:11434
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
