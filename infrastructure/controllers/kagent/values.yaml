@@ -1,0 +1,45 @@
+# kagent 0.10.7 chart values (HelmRelease kagent/kagent, via ConfigMap kagent-values).
+# Keep: controller, UI, bundled PostgreSQL (dev/eval; the 0.10.7 controller has no SQLite option).
+# Off: all 10 bundled agents, the kagent-tools server, grafana-mcp, the kmcp controller (its CRDs stay in
+# kagent-crds: the controller watches MCPServer), oauth2-proxy. Substrate is hard-disabled on 0.10.x.
+# providers: null drops the chart's default ModelConfig. Images: chart defaults (tag = chart version 0.10.7,
+# postgres 18.6-alpine3.23), all in bootstrap/images.lock and pre-loaded on the node; pull policy IfNotPresent.
+imagePullPolicy: IfNotPresent
+controller:
+  loglevel: info
+  a2aClientTimeout: "10m"      # default: none; a cold Hermes turn took 151-183 s in spike 03/04
+ui:
+  replicas: 1
+database:
+  postgres:
+    bundled:
+      enabled: true
+kmcp:
+  enabled: false
+kagent-tools:
+  enabled: false
+grafana-mcp:
+  enabled: false
+oauth2-proxy:
+  enabled: false
+k8s-agent:
+  enabled: false
+kgateway-agent:
+  enabled: false
+istio-agent:
+  enabled: false
+promql-agent:
+  enabled: false
+observability-agent:
+  enabled: false
+argo-rollouts-agent:
+  enabled: false
+helm-agent:
+  enabled: false
+cilium-policy-agent:
+  enabled: false
+cilium-manager-agent:
+  enabled: false
+cilium-debug-agent:
+  enabled: false
+providers: null   # no default ModelConfig (BYO agents need none)
