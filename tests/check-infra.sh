@@ -76,14 +76,15 @@ kagent_pods_ok() { # a Ready pod for each of controller, ui, postgres; every con
   (( bad == 0 ))
 }
 check "kagent-controller, ui and postgres Ready" wait_for "$W" 10 kagent_pods_ok
-no_agents_ok() {
+no_agents_ok() { # kagent's bundled agents are off; our own BYO Agent kagent/hermes-review (apps/kagent-agents) is allowed
   local a m
   a="$(k get agents.kagent.dev -A --no-headers 2>/dev/null)" || { echo "cannot list agents.kagent.dev"; return 1; }
+  a="$(awk '!($1=="kagent" && $2=="hermes-review")' <<<"$a")"
   m="$(k get modelconfigs.kagent.dev -A --no-headers 2>/dev/null)" || { echo "cannot list modelconfigs.kagent.dev"; return 1; }
   echo "agents: $(grep -c . <<<"$a" | sed 's/^0$/none/') modelconfigs: $(grep -c . <<<"$m" | sed 's/^0$/none/')"
   [[ -z $a && -z $m ]]
 }
-check "no bundled agents and no ModelConfig" no_agents_ok
+check "no bundled agents (only kagent/hermes-review) and no ModelConfig" no_agents_ok
 
 step "image pulls"
 no_pull_errors() {
