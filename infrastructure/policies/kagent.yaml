@@ -1,0 +1,151 @@
+# kagent (labels read from the live objects on 21 Dec, out/facts/labels.txt):
+#   relay pod (Deployment hermes-review, made by kagent): kagent=hermes-review; Service hermes-review:8080
+#   controller / postgresql / ui: app.kubernetes.io/{name=kagent,instance=kagent,component=controller|database|ui}
+#   ports: controller 8083, ui 8080, postgresql 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relay
+  namespace: kagent
+spec:
+  podSelector:
+    matchLabels: {kagent: hermes-review}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    # Rule 9: kagent controller -> relay 8080.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: controller
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    # Rule 1 (egress half): relay -> Hermes 9900.
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: hermes-review}
+          podSelector:
+            matchLabels: {app: hermes-r}
+      ports:
+        - {protocol: TCP, port: 9900}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: controller
+  namespace: kagent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kagent
+      app.kubernetes.io/instance: kagent
+      app.kubernetes.io/component: controller
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    # Rule 5: pr-bridge -> controller 8083.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: review}
+          podSelector:
+            matchLabels: {app: pr-bridge}
+      ports:
+        - {protocol: TCP, port: 8083}
+    # Rule 11: UI -> controller 8083.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: ui
+      ports:
+        - {protocol: TCP, port: 8083}
+  egress:
+    # Rule 9: controller -> relay pods 8080.
+    - to:
+        - podSelector:
+            matchLabels: {kagent: hermes-review}
+      ports:
+        - {protocol: TCP, port: 8080}
+    # Rule 10: controller -> Postgres 5432.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: database
+      ports:
+        - {protocol: TCP, port: 5432}
+    # Rule 12: controller -> kube API. Service 10.96.0.1:443; after DNAT the endpoint is the node
+    # (kubernetes EndpointSlice 172.30.0.2:6443 on 21 Dec). 172.30.0.0/16 keeps it working if the node IP moves.
+    - to:
+        - ipBlock: {cidr: 10.96.0.1/32}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - ipBlock: {cidr: 172.30.0.0/16}
+      ports:
+        - {protocol: TCP, port: 6443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ui
+  namespace: kagent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kagent
+      app.kubernetes.io/instance: kagent
+      app.kubernetes.io/component: ui
+  policyTypes: ["Egress"]
+  egress:
+    # Rule 11: UI -> controller 8083.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: controller
+      ports:
+        - {protocol: TCP, port: 8083}
+    # Rule 10: UI -> Postgres 5432.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: database
+      ports:
+        - {protocol: TCP, port: 5432}
+# UI ingress (8080) comes from Envoy in T10 (rule 8); until then default-deny blocks it.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgresql
+  namespace: kagent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kagent
+      app.kubernetes.io/instance: kagent
+      app.kubernetes.io/component: database
+  policyTypes: ["Ingress"]
+  ingress:
+    # Rule 10: controller and UI -> Postgres 5432.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: controller
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: ui
+      ports:
+        - {protocol: TCP, port: 5432}

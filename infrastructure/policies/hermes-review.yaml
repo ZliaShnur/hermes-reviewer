@@ -1,0 +1,47 @@
+# Hermes (pod app=hermes-r). Hermes has no other egress: api.github.com and the kube API stay blocked (Q11).
+# Rule 1: A2A ingress on 9900 ONLY from the kagent relay pod. The relay checks no inbound token by design, so no
+# other pod may reach 9900 (T6 review S5; check-network.sh proves pr-bridge -> 9900 is blocked).
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hermes-ingress-from-relay
+  namespace: hermes-review
+spec:
+  podSelector:
+    matchLabels: {app: hermes-r}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kagent}
+          podSelector:
+            matchLabels: {kagent: hermes-review}
+      ports:
+        - {protocol: TCP, port: 9900}
+---
+# Rules 2 and 3: Hermes -> LiteLLM 4000 (model calls) and Hermes -> pr-bridge 8080 (collect / publish).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hermes-egress
+  namespace: hermes-review
+spec:
+  podSelector:
+    matchLabels: {app: hermes-r}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: llm-gateway}
+          podSelector:
+            matchLabels: {app: litellm}
+      ports:
+        - {protocol: TCP, port: 4000}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: review}
+          podSelector:
+            matchLabels: {app: pr-bridge}
+      ports:
+        - {protocol: TCP, port: 8080}

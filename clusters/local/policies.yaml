@@ -1,0 +1,17 @@
+# Stage policies: default deny + explicit allows (design 7.9), after the apps are up.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: policies
+  namespace: flux-system
+spec:
+  interval: 10m0s
+  path: ./infrastructure/policies
+  prune: true
+  wait: true
+  timeout: 5m0s
+  dependsOn:
+    - name: app-review
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

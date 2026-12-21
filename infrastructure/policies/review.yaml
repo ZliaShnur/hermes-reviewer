@@ -1,0 +1,50 @@
+# pr-bridge (pod app=pr-bridge).
+# Rule 3: ingress 8080 from Hermes only.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pr-bridge-ingress-from-hermes
+  namespace: review
+spec:
+  podSelector:
+    matchLabels: {app: pr-bridge}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: hermes-review}
+          podSelector:
+            matchLabels: {app: hermes-r}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+# Rule 5: pr-bridge -> kagent controller 8083 (send A2A tasks).
+# Rule 6: pr-bridge -> TCP 443 outside the pod (10.244/16), Service (10.96/12) and node (172.30/16) ranges.
+# kindnet has no FQDN policies, so this is the closest match to "api.github.com only" (agent call, design 7.9).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pr-bridge-egress
+  namespace: review
+spec:
+  podSelector:
+    matchLabels: {app: pr-bridge}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kagent}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kagent
+              app.kubernetes.io/instance: kagent
+              app.kubernetes.io/component: controller
+      ports:
+        - {protocol: TCP, port: 8083}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.244.0.0/16, 10.96.0.0/12, 172.30.0.0/16]
+      ports:
+        - {protocol: TCP, port: 443}

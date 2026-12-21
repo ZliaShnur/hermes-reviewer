@@ -1,0 +1,11 @@
+# Default deny per namespace (design 7.9) plus the explicit allows, one file per namespace.
+# Rule numbers refer to the design table 7.9. Rule 4 (roller) is not built; rule 8 (Envoy) lives in infrastructure/entry (T10).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - default-deny.yaml
+  - allow-dns.yaml
+  - hermes-review.yaml
+  - review.yaml
+  - llm-gateway.yaml
+  - kagent.yaml

@@ -1,0 +1,36 @@
+# LiteLLM (pod app=litellm).
+# Rule 2: ingress 4000 from Hermes only.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm-ingress-from-hermes
+  namespace: llm-gateway
+spec:
+  podSelector:
+    matchLabels: {app: litellm}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: hermes-review}
+          podSelector:
+            matchLabels: {app: hermes-r}
+      ports:
+        - {protocol: TCP, port: 4000}
+---
+# Rule 7: LiteLLM -> Ollama relay on the kind gateway 172.30.0.1:11435 (Ollama mode; rule 7b not used).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm-egress-ollama-relay
+  namespace: llm-gateway
+spec:
+  podSelector:
+    matchLabels: {app: litellm}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock: {cidr: 172.30.0.1/32}
+      ports:
+        - {protocol: TCP, port: 11435}

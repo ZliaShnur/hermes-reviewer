@@ -8,3 +8,4 @@ resources:
   - infra.yaml
   - secrets.yaml
   - apps.yaml
+  - policies.yaml
