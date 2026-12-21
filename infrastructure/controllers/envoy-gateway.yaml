@@ -1,0 +1,31 @@
+# Envoy Gateway v1.10.1 (control plane) from the local OCI chart registry. The chart ships the Gateway API and
+# Envoy Gateway CRDs (subchart crds); Flux creates/replaces them on install and upgrade.
+# Images (bootstrap/images.lock, pre-loaded on the node): docker.io/envoyproxy/gateway:v1.10.1 (control plane,
+# certgen, shutdown manager). The data plane image is pinned in infrastructure/entry/envoyproxy.yaml.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: envoy-gateway
+  namespace: envoy-gateway-system
+spec:
+  interval: 10m0s
+  timeout: 10m0s
+  chart:
+    spec:
+      chart: gateway-helm
+      # The upstream chart tag carries the "v" (bootstrap/charts.lock); "1.10.1" is not found in the registry.
+      version: v1.10.1
+      sourceRef:
+        kind: HelmRepository
+        name: local-charts
+        namespace: flux-system
+  install:
+    crds: CreateReplace
+  upgrade:
+    crds: CreateReplace
+  values:
+    global:
+      images:
+        envoyGateway:
+          image: docker.io/envoyproxy/gateway:v1.10.1
+          pullPolicy: IfNotPresent

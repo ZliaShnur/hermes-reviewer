@@ -9,3 +9,4 @@ resources:
   - secrets.yaml
   - apps.yaml
   - policies.yaml
+  - entry.yaml

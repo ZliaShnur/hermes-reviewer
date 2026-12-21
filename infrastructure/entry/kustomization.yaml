@@ -1,0 +1,10 @@
+# Stage entry (design, Envoy): one Gateway, one HTTP listener, NodePort 30080 (kind maps it to 127.0.0.1:18080),
+# two HTTPRoutes (kagent UI, kagent A2A). Nothing routes to Hermes, pr-bridge or LiteLLM.
+# The rule 8 NetworkPolicy (Envoy -> kagent) lives in infrastructure/policies/entry.yaml.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - envoyproxy.yaml
+  - gatewayclass.yaml
+  - gateway.yaml
+  - httproutes.yaml

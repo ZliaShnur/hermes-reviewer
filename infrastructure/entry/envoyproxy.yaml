@@ -1,0 +1,36 @@
+# Data plane settings for GatewayClass hermes: NodePort 30080, Envoy image pinned to the node-loaded
+# docker.io/envoyproxy/envoy:distroless-v1.40.2 (bootstrap/images.lock). The container spec has no pull-policy
+# field, so a strategic-merge patch pins IfNotPresent on both containers (no pull at reconcile time).
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: hermes-proxy
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: 1
+        container:
+          image: docker.io/envoyproxy/envoy:distroless-v1.40.2
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              template:
+                spec:
+                  containers:
+                    - name: envoy
+                      imagePullPolicy: IfNotPresent
+                    - name: shutdown-manager
+                      imagePullPolicy: IfNotPresent
+      envoyService:
+        type: NodePort
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                - port: 80
+                  nodePort: 30080
