@@ -4,7 +4,7 @@ Everything the build installs or runs is pinned here. Images are never pulled fr
 time: third-party images use tag + `imagePullPolicy: IfNotPresent` with the digest recorded in
 `bootstrap/images.lock` and checked on the node.
 
-## From the design (`docs/specs/2026-12-20-hermes-k8s-design.md`)
+## From the design ([docs/design.md](docs/design.md))
 
 | Component | Version / reference | Digest / note |
 |---|---|---|
@@ -52,3 +52,11 @@ time: third-party images use tag + `imagePullPolicy: IfNotPresent` with the dige
 
 Exact digests and sha256 sums of everything fetched are in `bootstrap/images.lock`, `bootstrap/charts.lock` and
 `bootstrap/tools.lock`.
+
+## As built (final, 21 Dec 2026)
+
+| Component | Used | Note |
+|---|---|---|
+| Envoy Gateway HelmRelease | chart `gateway-helm` version `v1.10.1` from `oci://172.30.255.250:5000/charts` | the local registry holds the tag with the `v` prefix; `1.10.1` without it was not found (fixed in Envoy attempt 2) |
+| Model | `qwen3.8:27b` on 2x RTX 3090, host Ollama | OpenRouter config present but NOT TESTED |
+| gVisor platform | `ptrace` | `systrap` fails on WSL2 |

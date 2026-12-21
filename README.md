@@ -1,1 +1,98 @@
 # hermes-reviewer
+
+A local Kubernetes PR reviewer. Flux reconciles this repo's `main` branch into a kind cluster `hermes`. In the cluster,
+Hermes runs in an agent-sandbox Sandbox under gVisor, is reached only through kagent, and posts exactly one advisory
+COMMENT review per commit on sample pull requests. The review survives a pod delete mid-run (run journal on a PVC).
+
+- Design: [docs/design.md](docs/design.md). Decision record (choices, limits, next): [docs/decisions.md](docs/decisions.md).
+- Real terminal output from the build: [docs/walkthrough.md](docs/walkthrough.md). Pinned versions: [versions.md](versions.md).
+- What the model is told to look for in a diff: [REVIEW_GUIDE.md](REVIEW_GUIDE.md).
+
+## What you supply
+
+1. **A model path.**
+   - Tested: a GPU with **Ollama** on the host and a tool-calling model with a 64K context.
+     We ran `qwen3.8:27b` on 2x RTX 3090. The cluster reaches it through the host relay `172.30.0.1:11435`.
+   - OpenRouter: **NOT TESTED**. A commented config example is in `apps/llm-gateway/litellm-config.yaml`
+     (uncomment it, add `OPENROUTER_API_KEY` to the `litellm-keys` Secret, restart LiteLLM).
+2. **GitHub inputs** (two roles):
+   - **Bot PAT for pr-bridge** (reads PRs, posts the review): fine-grained, your fork only, permissions
+     **Pull requests: Read and write**, **Contents: Read**, **Metadata: Read**. Passed as `--pat-file` to `bootstrap.sh`,
+     which encrypts it into `secrets/github-pat.sops.yaml`.
+   - **Your own git credentials, or a second PAT with Contents: Read and write**, for `open-sample-pr.sh`
+     (it creates a `sample/<timestamp>` branch, a file and a PR) and for pushing `secrets/` and `clusters/`.
+   - Limit: tonight one PAT (Contents RW) did both jobs. See [docs/decisions.md](docs/decisions.md).
+3. **A Linux host with Docker** (we used WSL2 on Windows, see below), `bash`, `curl`, `jq`, `python3`, about 30 GB free disk.
+
+## The 20-minute path
+
+Run everything from the repo root, as root in the Linux distro (bootstrap installs gVisor and a systemd unit).
+
+1. **Fork** `ZliaShnur/hermes-reviewer` and clone your fork.
+2. **Prefetch** (slow network: run this first, it is resumable and idempotent; re-run it until it is all PASS):
+   `HR_CACHE=/path/to/cache bash scripts/prefetch.sh`. Every image, chart and tool comes from this cache;
+   nothing is pulled from the internet at reconcile time.
+3. **Bootstrap**: `bash scripts/bootstrap.sh --repo you/hermes-reviewer --pat-file /path/to/bot-pat.txt`
+   (options: `--gvisor-platform ptrace|systrap`, `--until cluster|flux`, `--only PHASE`).
+   Phases: prereq, gvisor, network, cluster, relay, registry, build, images, secrets, flux, wait.
+   Results in `out/bootstrap-results.txt`.
+4. **Commit and push** what bootstrap rewrote for your fork: `secrets/`, `.sops.yaml`, `clusters/`.
+   Then wait for Flux (`flux get kustomizations`, all Ready, `entry` last).
+5. **Open a sample PR**: `bash scripts/open-sample-pr.sh --repo you/hermes-reviewer --pat-file /path/to/pat.txt`
+   (prints `PR_NUMBER= HEAD_SHA= BRANCH= PR_URL=`; `--second-commit N` adds a commit to PR N).
+6. **Verify end to end**: `bash scripts/verify.sh` (opens its own sample PR, waits for ONE COMMENT review, then
+   pushes a second commit, deletes pod `hermes-review/hermes-r` mid-run and checks it resumes and still posts one
+   review per commit). `--stage N --keep-pr N` re-runs one stage on an existing sample PR.
+7. **Network policies**: `bash scripts/check-network.sh` (default deny, each allowed path open, each other path blocked).
+8. **Entry point**: `bash scripts/check-entry.sh` (one entry on 127.0.0.1 only, nothing routes to Hermes,
+   pr-bridge or LiteLLM, not reachable on the LAN address).
+9. **Restart Hermes** the documented way: `bash scripts/restart-hermes.sh` (deletes the Sandbox, Flux recreates it,
+   same PVC UID, the run journal survives).
+10. **Tear down**: `bash scripts/teardown.sh --dry-run`, then `bash scripts/teardown.sh`. Removes the kind cluster,
+    the registry container and the relay unit; keeps the cache, the age key and everything on GitHub.
+
+Before any push, `scripts/secret-scan.sh` runs (also as `.githooks/pre-push`) and refuses tokens, keys and private paths.
+Every script writes `out/<name>-results.txt` (PASS/FAIL/INFO/STOP lines); `out/` is not in Git.
+
+## Entry point
+
+`http://127.0.0.1:18080` -> kind node port 30080 -> Envoy Gateway (`kagent/hermes-entry`).
+`/` is the kagent UI, `/api/a2a/` the kagent A2A API. No auth, bound to 127.0.0.1 only. Hermes, pr-bridge and
+LiteLLM have no route.
+
+## WSL notes
+
+- gVisor runs with platform **ptrace**: `systrap` fails on WSL2 with "creating process: out of memory".
+- WSL mirrored networking shares ports with Windows. So the model relay listens on **11435** (Windows Ollama holds
+  11434) and the entry uses **18080** (8080 is taken). The relay is the systemd unit `hermes-ollama-relay.service`:
+  socat `172.30.0.1:11435` -> `127.0.0.1:11434`.
+- After a WSL VM restart the kind node is stopped. Every script starts it first (`hr_up` in `scripts/lib/common.sh`)
+  and waits for the API, CoreDNS and Service DNS.
+
+## How secrets reach the cluster
+
+`bootstrap.sh` creates an age key locally (`/var/lib/hermes-reviewer/age.agekey`, 0600, never in Git), writes the public
+recipient into `.sops.yaml`, and encrypts every Secret into `secrets/*.sops.yaml` (only `data`/`stringData` values).
+It puts the private key into the Secret `flux-system/sops-age`. Flux's kustomize-controller decrypts `secrets/` with it
+at apply time. Tokens are never passed on a command line or written to logs.
+
+## Flux order
+
+`flux-system` (root, `./clusters/local`) -> `crds` -> `infra` -> `secrets` -> apps (`app-llm-gateway`, `app-hermes`,
+`app-kagent-agents`, `app-review`) -> `policies` -> `entry`.
+
+## Repo layout
+
+```
+apps/            llm-gateway (LiteLLM), hermes (Sandbox + plugin), kagent-agents (BYO agent), review (pr-bridge)
+bootstrap/       kind config, gVisor config, relay unit, images.lock / charts.lock / tools.lock
+clusters/local/  Flux entry point: one Kustomization per layer
+docs/            design.md, decisions.md, walkthrough.md
+images/          relay and pr-bridge image sources (python:3.13-alpine)
+infrastructure/  crds, controllers (agent-sandbox, kagent, Envoy Gateway), policies, entry
+scripts/         prefetch, bootstrap, open-sample-pr, verify, check-network, check-entry, restart-hermes, teardown,
+                 secret-scan; lib/ (common.sh, gh.sh, incluster.sh, fetch-oci.py)
+secrets/         SOPS-encrypted Secrets (*.sops.yaml)
+tests/           build checks (check-*.sh)
+versions.md      every pinned version and digest
+```
