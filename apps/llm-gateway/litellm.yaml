@@ -1,0 +1,59 @@
+# LiteLLM gateway (ported from spike 05). Stateless: no database, master key only (virtual keys need LiteLLM's
+# Postgres; not used). Image from bootstrap/images.lock, preloaded on the node (IfNotPresent, never pulled here).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  namespace: llm-gateway
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: litellm}
+  template:
+    metadata:
+      labels: {app: litellm}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: litellm
+        image: ghcr.io/berriai/litellm:v1.108.33
+        imagePullPolicy: IfNotPresent
+        args: ["--config", "/etc/litellm/config.yaml", "--port", "4000", "--num_workers", "1"]
+        ports:
+        - {name: http, containerPort: 4000}
+        env:
+        - {name: LITELLM_LOCAL_MODEL_COST_MAP, value: "True"}
+        - {name: LITELLM_LOG, value: "INFO"}
+        - name: LITELLM_MASTER_KEY
+          valueFrom:
+            secretKeyRef: {name: litellm-keys, key: LITELLM_MASTER_KEY}
+        readinessProbe:
+          httpGet: {path: /health/liveliness, port: http}
+          periodSeconds: 5
+          failureThreshold: 60
+        resources:
+          requests: {cpu: 100m, memory: 512Mi}
+          limits: {memory: 2Gi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - {name: config, mountPath: /etc/litellm, readOnly: true}
+      volumes:
+      - name: config
+        configMap:
+          name: litellm-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  namespace: llm-gateway
+spec:
+  selector: {app: litellm}
+  ports:
+  - {name: http, port: 4000, targetPort: http}

@@ -1,0 +1,20 @@
+# Hermes Sandbox hermes-r with the pr-review plugin. Both ConfigMaps keep fixed names (disableNameSuffixHash): the
+# Sandbox podTemplate is not rolled out to a running pod anyway; scripts/restart-hermes.sh recreates the pod.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: hermes-review
+resources:
+  - sandbox.yaml
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: hermes-review-config
+    files:
+      - config.yaml=hermes-config.yaml
+  - name: pr-review-plugin
+    files:
+      - plugin/plugin.yaml
+      - plugin/__init__.py
+      - plugin/core.py
+      - plugin/REVIEW_GUIDE.md
+      - plugin/SOUL.md

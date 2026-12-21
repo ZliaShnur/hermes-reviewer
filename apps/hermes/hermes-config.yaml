@@ -1,0 +1,35 @@
+# Hermes managed-scope config, mounted read-only at /etc/hermes/config.yaml (ConfigMap hermes-review-config).
+# ${LITELLM_API_KEY} is expanded by Hermes from the process env (managed scope expands against the process env only,
+# hermes_cli/managed_scope.py apply_managed_overlay); the value comes from Secret hermes-review-tokens.
+# Flux must not substitute it: Kustomization app-hermes has no postBuild (tests/check-apps.sh checks the live ConfigMap).
+model:
+  provider: custom
+  base_url: http://litellm.llm-gateway.svc.cluster.local:4000/v1
+  default: reviewer
+  api_key: ${LITELLM_API_KEY}
+  context_length: 98304
+gateway:
+  platforms:
+    a2a:
+      enabled: true
+# Our plugin, installed by the init container into /opt/data/plugins/pr-review (user plugins are opt-in).
+plugins:
+  enabled:
+    - pr-review
+# Inbound A2A sessions get only the pr_review toolset; no_mcp drops every MCP server (tools/toolsets.py).
+platform_toolsets:
+  a2a:
+    - pr_review
+    - no_mcp
+# Global belt-and-braces: these toolsets are never offered, whatever a platform list says.
+agent:
+  disabled_toolsets:
+    - terminal
+    - file
+    - browser
+    - code_execution
+    - delegation
+    - web
+    - cronjob
+    - a2a
+    - computer_use

@@ -1,0 +1,96 @@
+# Sandbox hermes-r: non-root uid 10000 + s6 with a /run emptyDir, gVisor, no SA token, state on a PVC from
+# volumeClaimTemplates (whenDeleted: Retain), plus the pr-review plugin. The init container copies the plugin from
+# ConfigMap pr-review-plugin into /opt/data/plugins/pr-review as plain files (no ConfigMap symlinks), writes
+# /opt/data/SOUL.md and records the sha256sum of the copied files in /opt/data/pr-review/installed-hash.
+# A podTemplate change is not rolled out to the running pod: scripts/restart-hermes.sh deletes it.
+apiVersion: agents.x-k8s.io/v1beta1
+kind: Sandbox
+metadata:
+  name: hermes-r
+  namespace: hermes-review
+spec:
+  service: true
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+  podTemplate:
+    metadata:
+      labels:
+        app: hermes-r
+    spec:
+      runtimeClassName: gvisor
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        fsGroup: 10000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+      - name: install-plugin
+        image: docker.io/nousresearch/hermes-agent:pinned-b0e5bdb03849
+        imagePullPolicy: Never
+        command: ["/bin/sh", "-c"]
+        args:
+        - |
+          set -eu
+          D=/opt/data; P=$D/plugins/pr-review
+          mkdir -p "$D/plugins" "$D/pr-review/journal"
+          rm -rf "$P.new"; mkdir "$P.new"
+          for f in plugin.yaml __init__.py core.py REVIEW_GUIDE.md; do cat "/plugin-src/$f" > "$P.new/$f"; done
+          rm -rf "$P"; mv "$P.new" "$P"
+          cat /plugin-src/SOUL.md > "$D/SOUL.md"
+          (cd "$P" && sha256sum plugin.yaml __init__.py core.py REVIEW_GUIDE.md; cd "$D" && sha256sum SOUL.md) > "$D/pr-review/installed-hash"
+          ls -la "$P"; cat "$D/pr-review/installed-hash"; echo "installed pr-review plugin"
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - {name: data, mountPath: /opt/data}
+        - {name: plugin-src, mountPath: /plugin-src, readOnly: true}
+      containers:
+      - name: hermes
+        image: docker.io/nousresearch/hermes-agent:pinned-b0e5bdb03849
+        imagePullPolicy: Never
+        args: ["gateway", "run"]
+        ports:
+        - {name: api, containerPort: 8642}
+        - {name: a2a, containerPort: 9900}
+        env:
+        - {name: API_SERVER_ENABLED, value: "true"}
+        - {name: API_SERVER_HOST, value: "0.0.0.0"}
+        - {name: API_SERVER_PORT, value: "8642"}
+        - {name: A2A_HOST, value: "0.0.0.0"}
+        - {name: A2A_PORT, value: "9900"}
+        - {name: A2A_PUBLIC_URL, value: "http://hermes-r.hermes-review.svc.cluster.local:9900"}
+        - {name: A2A_AGENT_NAME, value: "hermes-review"}
+        - {name: A2A_REPLY_TIMEOUT, value: "1500"}
+        - {name: PR_BRIDGE_URL, value: "http://pr-bridge.review.svc.cluster.local:8080"}
+        - {name: PR_REVIEW_JOURNAL_DIR, value: "/opt/data/pr-review/journal"}
+        envFrom:
+        - secretRef:
+            name: hermes-review-tokens   # A2A_PEER_TOKENS, A2A_TRUSTED_PEERS, API_SERVER_KEY, LITELLM_API_KEY, PR_BRIDGE_TOKEN
+        resources:
+          requests: {cpu: 250m, memory: 512Mi}
+          limits: {memory: 3Gi}
+        volumeMounts:
+        - {name: data, mountPath: /opt/data}
+        - {name: config, mountPath: /etc/hermes, readOnly: true}
+        - {name: run, mountPath: /run}
+      volumes:
+      - name: config
+        configMap:
+          name: hermes-review-config
+      - name: plugin-src
+        configMap:
+          name: pr-review-plugin
+      - name: run
+        emptyDir: {medium: Memory}
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes: ["ReadWriteOnce"]
+      resources:
+        requests:
+          storage: 5Gi

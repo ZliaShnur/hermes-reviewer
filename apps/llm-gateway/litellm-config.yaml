@@ -1,0 +1,30 @@
+# LiteLLM proxy config (ConfigMap litellm-config from a kustomize generator, mounted at /etc/litellm/config.yaml).
+# One alias `reviewer`; Hermes only ever asks for `reviewer`, so switching the provider is this file only (Q29).
+# Ollama is reached through its OpenAI-compatible /v1 API on the distro relay (same path Hermes used directly in
+# the spikes), so no num_ctx is sent and Ollama keeps the 96K context it already has loaded (no model reload).
+model_list:
+  - model_name: reviewer
+    litellm_params:
+      model: openai/qwen3.8:27b
+      api_base: http://172.30.0.1:11435/v1
+      api_key: ollama
+      timeout: 1200
+      stream_timeout: 1200
+    model_info:
+      max_input_tokens: 98304
+      supports_function_calling: true
+  # --- OpenRouter: NOT TESTED (Q27b/Q31: tested last, by Boris, with his own key). To switch: comment the entry
+  # --- above, uncomment this one, add OPENROUTER_API_KEY to the litellm-keys Secret, restart LiteLLM.
+  # - model_name: reviewer
+  #   litellm_params:
+  #     model: openrouter/<cheap-tool-calling-model-with-64k-context>
+  #     api_key: os.environ/OPENROUTER_API_KEY
+  #     timeout: 600
+  #   model_info:
+  #     max_input_tokens: 131072
+  #     supports_function_calling: true
+litellm_settings:
+  request_timeout: 1200
+  drop_params: true
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

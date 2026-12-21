@@ -1,0 +1,75 @@
+# pr-bridge in namespace review. Holds the GitHub PAT (Secret github-pat, file mount, never env) and the internal
+# token the plugin uses (Secret pr-bridge-token). Exactly one process (replicas 1 + Recreate): its publish lock is
+# what makes check-then-post atomic. Runs on runc, hardened (needs egress to api.github.com).
+# Polls only PRs whose head branch starts with HEAD_PREFIX; polling starts on (POLL_START_PAUSED=0).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pr-bridge
+  namespace: review
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: pr-bridge}
+  template:
+    metadata:
+      labels: {app: pr-bridge}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: bridge
+        image: localhost/pr-bridge:a269bcd509c0
+        imagePullPolicy: Never
+        ports:
+        - {name: http, containerPort: 8080}
+        env:
+        - {name: GITHUB_REPO, value: "${GITHUB_REPO}"}
+        - {name: HEAD_PREFIX, value: "sample/"}
+        - {name: POLL_S, value: "60"}
+        - {name: RETRY_S, value: "60"}
+        - {name: MAX_ATTEMPTS, value: "8"}
+        - {name: A2A_TIMEOUT, value: "1500"}
+        - {name: POLL_START_PAUSED, value: "0"}
+        - {name: GITHUB_TOKEN_FILE, value: /var/run/github/token}
+        - {name: BRIDGE_TOKEN_FILE, value: /var/run/bridge/token}
+        - {name: KAGENT_A2A_URL, value: "http://kagent-controller.kagent.svc.cluster.local:8083/api/a2a/kagent/hermes-review/"}
+        readinessProbe:
+          httpGet: {path: /healthz, port: http}
+          periodSeconds: 5
+        resources:
+          requests: {cpu: 10m, memory: 32Mi}
+          limits: {memory: 128Mi}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - {name: github, mountPath: /var/run/github, readOnly: true}
+        - {name: bridge, mountPath: /var/run/bridge, readOnly: true}
+      volumes:
+      - name: github
+        secret:
+          secretName: github-pat
+          defaultMode: 0440
+      - name: bridge
+        secret:
+          secretName: pr-bridge-token
+          defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pr-bridge
+  namespace: review
+spec:
+  selector: {app: pr-bridge}
+  ports:
+  - {name: http, port: 8080, targetPort: http}

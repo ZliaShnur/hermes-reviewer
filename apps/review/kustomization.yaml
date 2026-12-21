@@ -1,0 +1,6 @@
+# pr-bridge. GITHUB_REPO (Flux postBuild on Kustomization app-review) is the only substituted variable here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: review
+resources:
+  - pr-bridge.yaml

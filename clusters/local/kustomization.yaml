@@ -7,3 +7,4 @@ resources:
   - crds.yaml
   - infra.yaml
   - secrets.yaml
+  - apps.yaml

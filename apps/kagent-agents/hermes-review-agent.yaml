@@ -1,0 +1,50 @@
+# BYO Agent kagent/hermes-review (kagent.dev/v1alpha2): the relay image (images/relay, tag from
+# scripts/lib/image-tags.sh), pointed at Sandbox hermes-r. kagent creates Deployment/Service "hermes-review" in kagent
+# and dials http://hermes-review.kagent:8080/. No runtimeClassName: the relay runs on runc, hardened.
+# HERMES_TIMEOUT 1500: a review turn on a cold Hermes pod can take many minutes.
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: hermes-review
+  namespace: kagent
+spec:
+  type: BYO
+  description: Hermes PR reviewer (agent-sandbox Sandbox hermes-r, pr-review plugin) behind the A2A relay
+  byo:
+    deployment:
+      image: localhost/hermes-relay:c815df740e37
+      imagePullPolicy: Never
+      replicas: 1
+      env:
+        - name: HERMES_URL
+          value: "http://hermes-r.hermes-review.svc.cluster.local:9900/"
+        - name: HERMES_TIMEOUT
+          value: "1500"
+        - name: RELAY_STREAM_EVENT
+          value: "task"
+        - name: RELAY_PUBLIC_URL
+          value: "http://hermes-review.kagent:8080/"
+        - name: HERMES_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: hermes-review-peer
+              key: token
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 128Mi
+      podSecurityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]

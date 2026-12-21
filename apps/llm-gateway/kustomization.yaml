@@ -1,0 +1,10 @@
+# LiteLLM in llm-gateway. The config comes from a hashed ConfigMap generator, so a config change rolls the pod.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: llm-gateway
+resources:
+  - litellm.yaml
+configMapGenerator:
+  - name: litellm-config
+    files:
+      - config.yaml=litellm-config.yaml
