@@ -3,7 +3,7 @@
 # offline image load. Images and charts come from $HR_CACHE only (scripts/prefetch.sh fills it).
 # Usage: bash scripts/bootstrap.sh --repo OWNER/NAME --pat-file PATH [--gvisor-platform ptrace|systrap]
 #                                  [--until cluster|flux] [--only PHASE]
-#   Phases, in order: prereq gvisor network cluster relay registry images secrets flux wait
+#   Phases, in order: prereq gvisor network cluster relay registry build images secrets flux wait
 #   (--until cluster stops after images; --until flux, the default, runs all of them)
 #   --only PHASE runs that phase alone. --repo / --pat-file are only required when a phase that needs them runs
 #   (prereq: only checks that the PAT file is readable; secrets: reads it at run time into github-pat, never prints it;
@@ -45,9 +45,9 @@ done
 [[ $GVISOR_PLATFORM == ptrace || $GVISOR_PLATFORM == systrap ]] || stop "--gvisor-platform must be ptrace or systrap"
 
 # Phase list. Later tasks extend it:
-#   T6: insert "build" between "registry" and "images" (phase_build, see the marked spot below).
+#   T6: "build" between "registry" and "images" (phase_build below; needs no --repo / --pat-file).
 #   T4: append "secrets flux wait" after "images" (and add them to GH_PHASES if they talk to GitHub).
-PHASES=(prereq gvisor network cluster relay registry images secrets flux wait)
+PHASES=(prereq gvisor network cluster relay registry build images secrets flux wait)
 GH_PHASES=" prereq secrets flux "          # phases that need --repo / --pat-file
 declare -A UNTIL_LAST=([cluster]=images [flux]="${PHASES[-1]}")
 
@@ -261,7 +261,51 @@ phase_registry() {
 }
 
 # ---------------------------------------------------------------- build (T6)
-# >>> T6: phase_build goes here (runs between registry and images; needs no --repo/--pat-file). <<<
+# phase build: build images/relay and images/pr-bridge offline, tag them localhost/<x>:<src12> (src12 from
+# scripts/lib/image-tags.sh), load them into the kind node, then refuse a mismatch with the tags in the Git
+# manifests (T7). The base is pinned by digest; phase_build loads it from the cache itself (its images.lock
+# row, same helper as phase_images; skipped when docker already has it), so "--only build" works on a fresh
+# host. Nothing is pulled.
+HR_BUILD_BASE='python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e'
+phase_build() {
+  step "[build] local images relay + pr-bridge"
+  source "$HR_ROOT/scripts/lib/image-tags.sh"
+  local x repo tag ref g gr br bad=0 bref bd btar bwhere
+  local -A built=()
+  check "hr_up: node $HR_NODE running and API ready (for kind load)" hr_up || stop "build: cluster not up"
+  read -r bref bd btar bwhere < <(lock_rows "$LOCK_DIR/images.lock" |
+                                   awk '$1 == "docker.io/library/python:3.13-alpine" { print; exit }')
+  [[ -n ${bd:-} && $HR_BUILD_BASE == *"@$bd" ]] || stop "build: python base row in images.lock missing or != $HR_BUILD_BASE"
+  check "base in docker: $bref (digest ${bd:7:12})" load_docker_row "$bref" "$bd" "$btar" ||
+    stop "build: base $bref not loadable from the cache ($btar)"
+  timeout 30 docker image inspect "$HR_BUILD_BASE" >/dev/null 2>&1 ||
+    stop "build: base $HR_BUILD_BASE not in docker after the cache load (no pull at build time)"
+  for x in "${HR_IMAGES[@]}"; do
+    repo="$(hr_image_repo "$x")" && tag="$(hr_image_tag "$x")" || stop "build: no source tag for images/$x"
+    ref="$repo:$tag"
+    check "docker build $ref (offline)" timeout 600 docker build --pull=false --network none -t "$ref" "$HR_ROOT/images/$x" ||
+      stop "build: docker build $ref failed (see out/$HR_NAME-details.log)"
+    check "kind load $ref" timeout 600 kind load docker-image --name "$HR_CLUSTER" "$ref" ||
+      stop "build: kind load $ref failed"
+    built["$repo"]="$ref"
+  done
+  # Tags in Git (T7 manifests). Skipped with INFO while no manifest carries a localhost/ image yet.
+  mapfile -t gr < <(grep -rhoE 'localhost/(hermes-relay|pr-bridge):[A-Za-z0-9._-]+' \
+                      "$HR_ROOT/apps" "$HR_ROOT/clusters" 2>/dev/null | LC_ALL=C sort -u)
+  if (( ${#gr[@]} == 0 )); then
+    info "build" "no T7 manifest with a localhost/ image tag yet: Git tag check skipped"
+  else
+    for g in "${gr[@]}"; do
+      br="${built[${g%%:*}]:-}"
+      if [[ $g != "$br" ]]; then
+        echo "FAIL: image tag in Git ($g) != built (${br:-none})" | tee -a "$RESULTS"; bad=1
+      fi
+    done
+    (( bad )) && { summary; exit 1; }
+    info "build" "Git manifests carry the built tags (${gr[*]})"
+  fi
+  info "build" "loaded ${built[*]}"
+}
 
 # ---------------------------------------------------------------- images
 phase_images() {

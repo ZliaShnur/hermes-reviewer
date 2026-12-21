@@ -18,14 +18,16 @@ tool_file() { # NAME VERSION URL
 chart_file() { echo "$HR_CACHE/charts/$1-$2.tgz"; }
 
 # image_tar_ok TARFILE DIGEST : the tar is an image archive (index.json or manifest.json) that records DIGEST,
-# either in index.json (OCI layout from fetch-oci.py or ctr export) or in its file name (docker save archives).
+# in index.json when the tar has one (OCI layout from fetch-oci.py or ctr export: that check is final),
+# otherwise in its file name (manifest.json-only docker save archives).
 image_tar_ok() {
   local t="$HR_CACHE/$1" d="$2" list
   [[ -s $t ]] || return 1
   list="$(timeout 600 tar -tf "$t" 2>/dev/null)" || return 1
   grep -qxE '(\./)?(index|manifest)\.json' <<<"$list" || return 1
-  if grep -qxE '(\./)?index\.json' <<<"$list" \
-     && timeout 600 tar -xOf "$t" --wildcards '*index.json' 2>/dev/null | grep -qF "$d"; then return 0; fi
+  if grep -qxE '(\./)?index\.json' <<<"$list"; then
+    timeout 600 tar -xOf "$t" --wildcards '*index.json' 2>/dev/null | grep -qF "$d"; return
+  fi
   [[ ${t##*/} == *"${d:7:12}"* ]]
 }
 

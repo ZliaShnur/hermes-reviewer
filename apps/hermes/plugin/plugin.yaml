@@ -1,0 +1,9 @@
+name: pr-review
+version: 1.0.0
+description: PR review workflow tools (collect -> review -> publish) with a step journal on the PVC
+author: hermes-reviewer
+provides_tools:
+  - pr_review_collect
+  - pr_review_save_review
+  - pr_review_publish
+  - pr_review_list_runs

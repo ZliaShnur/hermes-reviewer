@@ -54,13 +54,16 @@ fetch_chart() { # NAME VERSION SHA SOURCE
 }
 
 fetch_image() { # REF DIGEST TARFILE WHERE
+  # Every row, where=docker too, must end up as a verified tar in the cache: a fresh host has no docker images
+  # (bootstrap's load_docker_row loads where=docker rows from these tars). Docker's own copy does not count here.
   local fref="$1"
   [[ $fref == *@* ]] || fref="$1@$2"
-  if ! image_ok "$1" "$2" "$3" "$4"; then
+  if ! image_tar_ok "$3" "$2"; then
     info "fetch image $1" "$2 -> $3"
     timeout 7200 python3 "$FETCH" fetch "$fref" >>"$DETAILS" 2>&1 || echo "fetch-oci failed for $fref" >>"$DETAILS"
+    [[ -s $HR_CACHE/$3 ]] || echo "fetch-oci wrote no $HR_CACHE/$3 for $fref" >>"$DETAILS"
   fi
-  if image_ok "$1" "$2" "$3" "$4"; then _rec PASS "cached $1"; else _rec FAIL "cached $1 ($3 $4)"; fi
+  if image_tar_ok "$3" "$2"; then _rec PASS "cached $1"; else _rec FAIL "cached $1 ($3 $4)"; fi
 }
 
 # pass 1: everything except Envoy; pass 2: Envoy Gateway chart + images
