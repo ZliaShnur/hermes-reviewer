@@ -2,7 +2,8 @@
 # T8 and T9). No token ever passes through the host shell, argv or a log: each helper reads its bearer inside the pod
 # (pr-bridge: /var/run/bridge/token; Hermes: $LITELLM_API_KEY from the container env).
 #   bridge_call METHOD PATH [JSON]   -> body, last line "HTTP <code>"   (IC_NOAUTH=1: send no Authorization header)
-#   kagent_rpc TIMEOUT TEXT OUTFILE  -> A2A 0.3 message/send to $KAGENT_A2A_URL (from pr-bridge), raw reply in OUTFILE
+#   kagent_rpc TIMEOUT TEXT OUTFILE [CTX] -> A2A 0.3 message/send to $KAGENT_A2A_URL (from pr-bridge), raw reply in
+#                                      OUTFILE; CTX = a fixed contextId ([A-Za-z0-9-], follow-ups in one conversation)
 #   hermes_py CODE [ARG...]          -> python3 -c CODE in pod hermes-r, container hermes
 #   llm_chat PROMPT                  -> LiteLLM /v1/chat/completions, model reviewer, from inside hermes-r
 #   reply_of FILE                    -> agent text of a 0.3 Task/Message (JSON or SSE) in FILE
@@ -37,8 +38,9 @@ _IC_RPC_PY='
 import sys, os, json, time, urllib.request, urllib.error
 to, text = float(sys.argv[1]), sys.argv[2]
 n = str(time.time_ns())
+ctx = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else "hr-ctx-" + n
 req = {"jsonrpc": "2.0", "id": "check-apps", "method": "message/send",
-       "params": {"message": {"kind": "message", "messageId": "hr-" + n, "role": "user", "contextId": "hr-ctx-" + n,
+       "params": {"message": {"kind": "message", "messageId": "hr-" + n, "role": "user", "contextId": ctx,
                               "parts": [{"kind": "text", "text": text}]},
                   "configuration": {"blocking": True, "acceptedOutputModes": ["text"]}}}
 r = urllib.request.Request(os.environ["KAGENT_A2A_URL"], data=json.dumps(req).encode(), method="POST",
@@ -50,9 +52,10 @@ except Exception as e: c, body = 0, str(e).encode()
 sys.stdout.write(body.decode("utf-8", "replace") + "\nHTTP %d\n" % c)
 '
 kagent_rpc() {
-  local to="$1" text="$2" out="$3"
+  local to="$1" text="$2" out="$3" ctx="${4:-}"
+  [[ -z $ctx || $ctx =~ ^[A-Za-z0-9-]{1,80}$ ]] || { echo "kagent_rpc: bad contextId" >"$out"; return 2; }
   timeout $((to + 30)) kubectl --context "$HR_CONTEXT" -n "$IC_BRIDGE_NS" exec deploy/pr-bridge -c bridge -- \
-    python -c "$_IC_RPC_PY" "$to" "$text" >"$out" 2>&1
+    python -c "$_IC_RPC_PY" "$to" "$text" "$ctx" >"$out" 2>&1
 }
 
 hermes_py() {

@@ -11,6 +11,8 @@
 #   [6] list_runs through kagent, journal on the PVC, spike PRs still closed + counts unchanged, no token in logs
 #   [7] opt-out (G8): an e2e/ PR labelled no-check while bridge polling is paused gets NO review over 3 polls;
 #       label removed -> exactly ONE review for its head. [0] and [6] also check: open no-check PRs have no review.
+#   [8] durability (G4/G5/G6, scripts/check-durability.sh, ~60 min, only with --stage 8): pod delete mid-run, rollout
+#       from Git, reschedule (cordon + drain + uncordon), state block after each, unattended e2e/ PR timeline.
 # No option: [0]..[7] on a new sample PR. --stage N: [0] plus stage N; stages 2, 3, 5, 6 need --keep-pr N (a sample/ PR).
 # Results: out/verify-results.txt (PASS/FAIL/INFO/STOP + SUMMARY), details out/verify-details.log, facts out/facts/.
 # GitHub: this script only READS (gh.sh GH_READONLY=1). The only writes are made by scripts/open-sample-pr.sh
@@ -30,10 +32,10 @@ if [[ -z ${HR_VERIFY_UNDER_TIMEOUT:-} ]]; then
 fi
 
 ONLY=""; KEEP_PR=""; REPO_ARG=""; PAT_ARG=""
-usage() { echo "usage: verify.sh [--stage 0-7] [--keep-pr N] [--repo OWNER/NAME] [--pat-file PATH]" >&2; exit 2; }
+usage() { echo "usage: verify.sh [--stage 0-8] [--keep-pr N] [--repo OWNER/NAME] [--pat-file PATH]" >&2; exit 2; }
 while (( $# )); do
   case "$1" in
-    --stage) ONLY="${2:-}"; [[ $ONLY =~ ^[0-7]$ ]] || usage; shift 2 ;;
+    --stage) ONLY="${2:-}"; [[ $ONLY =~ ^[0-8]$ ]] || usage; shift 2 ;;
     --keep-pr) KEEP_PR="${2:-}"; [[ $KEEP_PR =~ ^[0-9]+$ ]] || usage; shift 2 ;;
     --repo) REPO_ARG="${2:-}"; shift 2 || usage ;;
     --pat-file) PAT_ARG="${2:-}"; shift 2 || usage ;;
@@ -472,6 +474,16 @@ reviews_e
 check "[7] exactly ONE review with marker for ${ESHA:0:12} (one poll later)" test "$(emarker_n "$ESHA")" = 1
 check "[7] the review is a COMMENT on commit ${ESHA:0:12}" jq -e --arg m "<!-- hermes-review commit:$ESHA -->" --arg s "$ESHA" \
   '[.[] | select((.body // "") | contains($m))][0] | .state == "COMMENTED" and .commit_id == $s' "$VF/reviews-e2e.json"
+end_stage ;;
+# ================================================================ [8] durability (G4/G5/G6)
+8)
+stage 8 "Durability: pod delete mid-run, rollout from Git, reschedule; state after each; unattended e2e/ PR (scripts/check-durability.sh)"
+DUR_ARGS=(--repo "$GH_REPO" --pat-file "$GH_PAT_FILE")
+timeout 4300 bash "$HR_ROOT/scripts/check-durability.sh" "${DUR_ARGS[@]}" >"$VF/durability.out" 2>&1; DRC=$?
+grep -E '^(FAIL|STOP)' "$OUT_DIR/check-durability-results.txt" 2>/dev/null | head -20 | while IFS= read -r l; do info "[8] check-durability" "$l"; done
+DSUM="$(grep '^SUMMARY: durability' "$OUT_DIR/check-durability-results.txt" 2>/dev/null | tail -1)"
+info "[8] check-durability summary" "${DSUM:-none} (rc $DRC; out/check-durability-results.txt)"
+verdict "[8] durability PASS (D1 D2 D3 G6)" "$([[ $DRC == 0 && $DSUM == "SUMMARY: durability PASS"* ]] && echo 0 || echo 1)"
 end_stage ;;
 esac
 done
