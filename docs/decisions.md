@@ -11,7 +11,7 @@ Design: [design.md](design.md). Real output: [walkthrough.md](walkthrough.md). V
    --> Sandbox hermes-r (gVisor ptrace, uid 10000, no SA token, PVC /opt/data)
         Hermes + pr-review plugin --> LiteLLM :4000 "reviewer" --> local model (Ollama via host relay)
                                   --> pr-bridge :8080 (only GitHub writer, COMMENT only) --> api.github.com
- Flux <-- this repo: crds -> infra -> secrets -> apps -> policies -> entry
+ Flux <-- this repo: crds -> infra + secrets -> apps -> policies; entry after infra
 ```
 
 ## Choices

@@ -42,7 +42,7 @@ Run everything from the repo root, as root in the Linux distro (bootstrap instal
    Phases: prereq, gvisor, network, cluster, relay, registry, build, images, secrets, flux, wait.
    Results in `out/bootstrap-results.txt`.
 4. **Commit and push** what bootstrap rewrote for your fork: `secrets/`, `.sops.yaml`, `clusters/`.
-   Then wait for Flux (`flux get kustomizations`, all Ready, `entry` last).
+   Then wait for Flux (`flux get kustomizations`, all Ready; `policies` comes last, see Flux order).
 5. **Open a sample PR**: `bash scripts/open-sample-pr.sh --repo you/hermes-reviewer --pat-file /path/to/sample-pr-pat.txt`
    (prints `PR_NUMBER= HEAD_SHA= BRANCH= PR_URL=`; `--second-commit N` adds a commit to PR N).
 6. **Verify end to end**: `HR_PAT_FILE=/path/to/sample-pr-pat.txt bash scripts/verify.sh` (opens its own sample PR, waits for ONE COMMENT review, then
@@ -96,8 +96,9 @@ at apply time. Tokens are never passed on a command line or written to logs.
 
 ## Flux order
 
-`flux-system` (root, `./clusters/local`) -> `crds` -> `infra` -> `secrets` -> apps (`app-llm-gateway`, `app-hermes`,
-`app-kagent-agents`, `app-review`) -> `policies` -> `entry`.
+`flux-system` (root, `./clusters/local`) -> `crds` -> `infra` and `secrets` -> `app-llm-gateway` (crds, secrets),
+`app-hermes` (infra, secrets) -> `app-kagent-agents` -> `app-review` -> `policies`. Each layer waits only for its
+`dependsOn`. `entry` waits only for `infra`, so it is often Ready before the apps (it routes only to kagent, on 127.0.0.1).
 
 ## Repo layout
 
