@@ -41,7 +41,7 @@ HR_NAME=verify
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 # shellcheck source=lib/incluster.sh
 source "$HR_ROOT/scripts/lib/incluster.sh"
-GH_PAT_FILE="${PAT_ARG:-${HR_PAT_FILE:-/mnt/c/Dev/Hermes/secrets/github-pat-spike.txt}}"
+GH_PAT_FILE="${PAT_ARG:-${HR_PAT_FILE:-/mnt/c/Dev/Hermes/secrets/github-pat-sample-pr.txt}}"   # G3: sample-PR token
 GH_REPO=""
 GH_READONLY=1
 # shellcheck source=lib/gh.sh

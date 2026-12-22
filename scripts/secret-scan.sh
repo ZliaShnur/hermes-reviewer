@@ -5,7 +5,11 @@
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
-PAT_FILE="${HR_PAT_FILE:-/mnt/c/Dev/Hermes/secrets/github-pat-spike.txt}"
+# G3: literal scan of EVERY GitHub token file (pr-bridge, sample-PR, push, old spike PAT). HR_PAT_FILES (space-separated)
+# replaces the list; HR_PAT_FILE, if set, is added. Missing files are skipped; at least one must be readable + non-empty.
+SD=/mnt/c/Dev/Hermes/secrets
+read -r -a PAT_FILES <<<"${HR_PAT_FILES:-$SD/github-pat-pr-bridge.txt $SD/github-pat-sample-pr.txt $SD/github-pat-push.txt $SD/github-pat-spike.txt}"
+[[ -n ${HR_PAT_FILE:-} ]] && PAT_FILES+=("$HR_PAT_FILE")
 g() { git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
 
 # Rule literals are built by concatenation so this file never matches its own rules.
@@ -69,19 +73,23 @@ scan_re "github-classic-pat"      -E -e "$RE_CLASSIC"
 scan_re "age-secret-key"          -F -e "$LIT_AGE"
 scan_re "dummy-plaintext-marker"  -F -e "$LIT_DUMMY"
 
-# literal content of the PAT file: pattern file in /dev/shm (0600), CR/LF stripped, empty lines removed
+# literal content of every PAT file: ONE pattern file in /dev/shm (0600), CR/LF stripped, empty lines removed
 PATS=""
 cleanup() { [[ -n $PATS ]] && rm -f "$PATS"; }
 trap cleanup EXIT
 umask 077
-if PATS="$(mktemp /dev/shm/hrscan.XXXXXX 2>/dev/null)" && [[ -r $PAT_FILE ]]; then
-  tr -d '\r' <"$PAT_FILE" | grep -v '^[[:space:]]*$' >"$PATS" 2>/dev/null
-  if [[ -s $PATS ]]; then scan_re "pat-file-literal" -F -f "$PATS"
-  else echo "FAIL: secret scan: pat-file empty/unreadable"; FAILS=$((FAILS + 1)); fi
+NPAT=0
+if PATS="$(mktemp /dev/shm/hrscan.XXXXXX 2>/dev/null)"; then
+  for pf in "${PAT_FILES[@]}"; do
+    [[ -r $pf && -s $pf ]] || continue
+    tr -d '\r' <"$pf" | grep -v '^[[:space:]]*$' >>"$PATS" 2>/dev/null && NPAT=$((NPAT + 1))
+  done
+  if [[ -s $PATS ]] && (( NPAT > 0 )); then scan_re "pat-file-literal" -F -f "$PATS"
+  else echo "FAIL: secret scan: no pat-file readable"; FAILS=$((FAILS + 1)); fi
 else
-  echo "FAIL: secret scan: pat-file empty/unreadable"; FAILS=$((FAILS + 1))
+  echo "FAIL: secret scan: no tmpfs for the pattern file"; FAILS=$((FAILS + 1))
 fi
 
 if (( FAILS > 0 )); then echo "secret scan: $FAILS hit(s) in ${#FILES[@]} file(s)"; exit 1; fi
-echo "secret scan: clean (${#FILES[@]} file(s))"
+echo "secret scan: clean (${#FILES[@]} file(s), $NPAT pat file(s))"
 exit 0
