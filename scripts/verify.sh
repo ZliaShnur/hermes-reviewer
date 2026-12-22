@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # verify.sh [--stage N] [--keep-pr N] [--repo OWNER/NAME] [--pat-file PATH]
 # End-to-end check of the review workflow on the running cluster (ported from spikes/05-workflow/run.sh stages 0, 5, 7, 8):
-#   [0] prerequisites: hr_up, Flux Kustomizations Ready, pr-bridge config, GitHub read access, and the marker review
-#       counts of the spike PRs #1-#3 (baseline out/facts/spike-pr-markers.txt, written once when absent)
+#   [0] prerequisites: hr_up, Flux Kustomizations Ready, pr-bridge config, GitHub read access, and the spike PRs #1-#3:
+#       closed, not merged, no spike05/* branch left (Cleanup), marker review counts == baseline
+#       (out/facts/spike-pr-markers.txt, written once when absent)
 #   [1] open a sample PR (scripts/open-sample-pr.sh: branch sample/<UTC ts>)
 #   [2] the bridge picks it up, Hermes collects -> reviews -> publishes ONE COMMENT review (25 min max)
 #   [3] /collect returns the numbered diff          [4] smoke A2A call through kagent
 #   [5] second commit, delete pod hermes-review/hermes-r mid-run, resume from the journal, one review per commit
-#   [6] list_runs through kagent, journal on the PVC, spike PR counts unchanged, no token in bridge/relay logs
+#   [6] list_runs through kagent, journal on the PVC, spike PRs still closed + counts unchanged, no token in logs
 # No option: [0]..[6] on a new sample PR. --stage N: [0] plus stage N; stages 2, 3, 5, 6 need --keep-pr N (a sample/ PR).
 # Results: out/verify-results.txt (PASS/FAIL/INFO/STOP + SUMMARY), details out/verify-details.log, facts out/facts/.
 # GitHub: this script only READS (gh.sh GH_READONLY=1). The only writes are made by scripts/open-sample-pr.sh
@@ -107,6 +108,23 @@ spike_markers() { # -> "pr<N> reviews_total=X marker_reviews=Y" for PRs 1-3; 1 w
   done
   return $rc
 }
+spike_closed_ok() { # PRs #1-#3 closed + not merged, no spike05/* ref left (scripts/cleanup-github.sh), marker counts == baseline
+  local n st mg rc=0
+  for n in 1 2 3; do
+    if gh_api GET "/repos/$GH_REPO/pulls/$n"; then
+      st="$(jq -r .state "$GH_OUT")"; mg="$(jq -r .merged "$GH_OUT")"; echo "pr$n state=$st merged=$mg"
+      [[ $st == closed && $mg == false ]] || rc=1
+    else echo "pr$n http $GH_CODE"; rc=1; fi
+  done
+  if gh_api GET "/repos/$GH_REPO/git/matching-refs/heads/spike05/"; then
+    echo "spike05 refs: $(jq length "$GH_OUT")"; [[ "$(jq length "$GH_OUT")" == 0 ]] || rc=1
+  else echo "matching-refs http $GH_CODE"; rc=1; fi
+  spike_markers >"$FACTS/spike-pr-markers-now.txt" || rc=1
+  local a b; a="$(grep "^pr[123] " "$MARK_BASE" 2>/dev/null)"; b="$(grep "^pr[123] " "$FACTS/spike-pr-markers-now.txt")"
+  echo "baseline: $(tr '\n' ' ' <<<"$a")/ now: $(tr '\n' ' ' <<<"$b")"
+  [[ $(grep -c "reviews_total=" <<<"$a") == 3 && $a == "$b" ]] || rc=1
+  return $rc
+}
 open_sample() { timeout 300 bash "$HR_ROOT/scripts/open-sample-pr.sh" --repo "$GH_REPO" --pat-file "$GH_PAT_FILE" "$@" </dev/null; }
 
 # pod / PVC
@@ -157,7 +175,7 @@ logs_token_free() {
 }
 
 # ================================================================ [0] prerequisites
-stage 0 "Prerequisites: hr_up, Flux Kustomizations, pr-bridge config, GitHub read access, spike PR #1-#3 marker counts"
+stage 0 "Prerequisites: hr_up, Flux Kustomizations, pr-bridge config, GitHub read access, spike PRs #1-#3 closed"
 check "[0] hr_up: cluster reachable (API, CoreDNS, DNS from a pod)" hr_up || stop "cluster hermes is not up (scripts/bootstrap.sh)"
 for t in kubectl jq curl base64 timeout; do check "[0] tool $t present" command -v "$t"; done
 ks_ok() {
@@ -203,6 +221,7 @@ else
   info "[0] spike PR #1-#3 baseline kept ($(head -1 "$MARK_BASE" | awk '{print $NF}'))" \
     "baseline: $(grep '^pr' "$MARK_BASE" | tr '\n' ' ')/ now: $(tr '\n' ' ' <"$FACTS/spike-pr-markers-now.txt")"
 fi
+check "[0] spike PRs #1-#3 closed, not merged, no spike05/* branch, marker review counts == baseline" spike_closed_ok
 if gh_api GET "/repos/$GH_REPO/pulls?state=open&per_page=100"; then
   info "[0] open PRs (number head)" "$(jq -r '[.[] | "#\(.number) \(.head.ref)"] | join(", ")' "$GH_OUT")"
 fi
@@ -366,8 +385,7 @@ IC_T=40 hermes_py "$_JLS_PY" </dev/null >"$VF/journal-ls.txt" 2>&1
 check "[6] journal on the PVC holds both runs" bash -c '[[ -n $2 && -n $3 ]] && grep -q "__pr${4}__$2.json" "$1" && grep -q "__pr${4}__$3.json" "$1"' \
   _ "$VF/journal-ls.txt" "$SHA1" "$SHA2" "$PR"
 spike_markers >"$FACTS/spike-pr-markers-now.txt"
-check "[6] spike PRs #1-#3 marker review counts unchanged" bash -c 'a="$(grep "^pr[123] " "$1")"; b="$(grep "^pr[123] " "$2")"; echo "baseline: $a"; echo "now: $b"; [[ $(grep -c "reviews_total=" <<<"$a") == 3 && $a == "$b" ]]' \
-  _ "$MARK_BASE" "$FACTS/spike-pr-markers-now.txt"
+check "[6] spike PRs #1-#3 still closed, not merged, no spike05/*, marker review counts unchanged" spike_closed_ok
 check "[6] bridge and relay logs carry no token" logs_token_free
 end_stage ;;
 esac

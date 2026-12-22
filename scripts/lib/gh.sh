@@ -6,13 +6,16 @@
 # Call gh_api in the CURRENT shell (not inside $(...)): it sets GH_CODE and writes the body to the file $GH_OUT.
 # Write guard (defence in depth): GH_READONLY=1 refuses every non-GET. Otherwise only these writes pass, and only
 # for a branch under GH_BRANCH_PREFIX: POST /repos/R/git/refs (ref refs/heads/sample/...), PUT /repos/R/contents/<path>
-# (body .branch sample/...), POST /repos/R/pulls (body .head sample/...). No PATCH, no DELETE, no merge, ever.
+# (body .branch sample/...), POST /repos/R/pulls (body .head sample/...). One more write, only when the caller sets
+# GH_ALLOW_SPIKE05_DELETE=1 (scripts/cleanup-github.sh only): DELETE /repos/R/git/refs/heads/spike05/<name>, <name>
+# matching ^[A-Za-z0-9._-]+$ (no '/', no '..', no query). Every other DELETE is refused. No PATCH, no merge, ever.
 GH_PAT_FILE="${GH_PAT_FILE:-${HR_PAT_FILE:-}}"
 GH_REPO="${GH_REPO:-}"
 GH_API="https://api.github.com"
 GH_BRANCH_PREFIX="sample/"
 GH_TMP_DIR="/dev/shm/hermes-reviewer"
 GH_READONLY="${GH_READONLY:-0}"
+GH_ALLOW_SPIKE05_DELETE="${GH_ALLOW_SPIKE05_DELETE:-0}"
 GH_HDR=""; GH_OUT=""; GH_CODE=""
 
 gh_inputs_ok() { # -> 0 when the token file is readable and non-empty and GH_REPO is owner/name; prints a reason otherwise
@@ -32,7 +35,7 @@ gh_setup() { # header file + body file, once per shell; removed by gh_cleanup. F
 }
 gh_cleanup() { rm -f "${GH_HDR:-/nonexistent}" "${GH_OUT:-/nonexistent}"; GH_HDR=""; GH_OUT=""; }
 
-# _gh_write_ok METHOD PATH BODY -> 0 only for the three allowed sample/ writes (see header)
+# _gh_write_ok METHOD PATH BODY -> 0 only for the three allowed sample/ writes and the opt-in spike05/ delete (see header)
 _gh_write_ok() {
   local m="$1" p="$2" b="$3" r="/repos/$GH_REPO"
   [[ $GH_READONLY == 1 ]] && { echo "gh.sh: GH_READONLY=1 refuses $m" >&2; return 1; }
@@ -44,8 +47,11 @@ _gh_write_ok() {
       jq -e --arg x "$GH_BRANCH_PREFIX" '(.branch|type=="string") and (.branch|startswith($x)) and (.branch|length > ($x|length))' <<<"$b" >/dev/null 2>&1 ;;
     "POST $r/pulls")
       jq -e --arg x "$GH_BRANCH_PREFIX" '(.head|type=="string") and (.head|startswith($x)) and (.head|length > ($x|length))' <<<"$b" >/dev/null 2>&1 ;;
+    "DELETE $r/git/refs/heads/spike05/"*)
+      [[ $GH_ALLOW_SPIKE05_DELETE == 1 && -z $b && ${p#"$r/git/refs/heads/spike05/"} =~ ^[A-Za-z0-9._-]+$ &&
+         ${p#"$r/git/refs/heads/spike05/"} != *..* ]] ;;
     *) false ;;
-  esac || { echo "gh.sh: write refused: $m $p (only sample/ branch, file and PR creation are allowed)" >&2; return 1; }
+  esac || { echo "gh.sh: write refused: $m $p (only sample/ branch, file and PR creation, and the opt-in spike05/ branch delete)" >&2; return 1; }
 }
 
 # gh_api METHOD PATH [JSON_BODY] : body -> $GH_OUT, HTTP code -> $GH_CODE; returns 0 on 2xx. Never prints headers.
