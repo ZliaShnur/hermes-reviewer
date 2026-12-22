@@ -156,7 +156,14 @@ state_block() {
   mem="$(mem_state)"; info "[$L] memory store sha256 / sentinel / bytes" "${mem:-unreadable}"
   check "[$L] memory store: sentinel present, sha256 unchanged" test "${mem%% *}" = "$MEM0" -a "$(awk '{print $2}' <<<"$mem")" = 1
   ask_ctx "What was the public reference label I gave you earlier in this conversation? Reply with only the label." "$DF/recall-$L.txt"
-  rc="$(reply_of "$DF/recall-$L.txt")"; info "[$L] recall reply (HTTP / text)" "$(tail -1 "$DF/recall-$L.txt") / $(cut -c1-200 <<<"$rc")"
+  rc="$(reply_of "$DF/recall-$L.txt")"
+  if grep -qF 'no reply text from Hermes' <<<"$rc"; then   # empty first answer right after a restart: ask ONCE more (read-only prompt)
+    info "[$L] recall: empty first reply, asking once more after 20 s" "$(cut -c1-120 <<<"$rc")"
+    cp "$DF/recall-$L.txt" "$DF/recall-$L.first.txt"; sleep 20
+    ask_ctx "What was the public reference label I gave you earlier in this conversation? Reply with only the label." "$DF/recall-$L.txt"
+    rc="$(reply_of "$DF/recall-$L.txt")"
+  fi
+  info "[$L] recall reply (HTTP / text)" "$(tail -1 "$DF/recall-$L.txt") / $(cut -c1-200 <<<"$rc")"
   check "[$L] conversation history: same contextId recalls $WORD" grep -qF -- "$WORD" <<<"$rc"
   conv="$(IC_T=60 hermes_py "$_CONV_PY" "$CTX" </dev/null 2>>"$DETAILS" | tail -1)"; info "[$L] files on the PVC naming $CTX (name size)" "${conv:-none}"
   kagent_rpc 900 "List the earlier PR review runs: call pr_review_list_runs and reply with one line per run: pr, the first 12 characters of commit_id, status." "$DF/list-runs-$L.txt"
