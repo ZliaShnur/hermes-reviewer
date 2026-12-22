@@ -47,6 +47,13 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 - **Least privilege, 22 Dec:** the relay runs under its own SA `hermes-review-relay` with no API token; kagent-ui
   and kagent-postgresql mount no SA token (Flux postRenderers); agent-sandbox-controller runs non-root 65532,
   read-only rootfs, drop ALL, seccomp RuntimeDefault. LiteLLM runs as uid 1000; Hermes has APE false + drop ALL.
+- **Durability, 22 Dec (verify `--stage 8`, `scripts/check-durability.sh`):** all state is on the PVC. Three
+  disruptions, each followed by the same checks: D1 pod delete mid-run, D2 rollout from a Git change, D3 cordon +
+  drain + uncordon. After each: new pod UID, same PVC UID, run history (journal + `list_runs` via kagent), the same
+  A2A contextId recalls a label given before, memory store sha256 unchanged. Rollout = `scripts/restart-hermes.sh`:
+  the agent-sandbox controller does not replace a running pod on a podTemplate change. Memory proof = the memory
+  STORE survives every disruption; the agent does not write memory over A2A, by design (least privilege:
+  A2A sessions get only `pr_review` + `no_mcp`). G6: an `e2e/` PR got exactly one COMMENT review per commit, untouched.
 - **A2A auth by named peer** (`kagent-relay`), not a shared bearer token.
 - **LiteLLM in cluster**, one alias `reviewer`: a provider switch is one Git change.
 - **Trigger: polling every 60 s.** smee was the plan; it was cut.
@@ -88,6 +95,9 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
   `kagent-postgresql.kagent.svc` does not resolve yet. Fixed with a Flux postRenderers init container
   (`pg_isready`, bounded 90 x 2 s, non-root). Proof: 0 new restarts over 30 min; after a cold node start only the
   node-stop restart, all pods Ready at t+71 s, check-entry 5/0.
+- Durability check, 3 check bugs (not product failures): bridge threads interleave JSON log lines, so the check
+  missed `task_sent` (now extracts each event object first); the model refused to store a "code word" (now a
+  "public reference label"); the first A2A reply right after `restart-hermes.sh` was empty (now one retry after 20 s).
 - The build itself stalled 09:51-14:46 on 21 Dec: chat-started turns lost device access. Moved to a schedule
   that does one bounded step per run.
 
@@ -95,7 +105,11 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 
 - No WSL image release. No smee (polling only). No `render_diff`. Plain-Linux bootstrap untested.
 - OpenRouter path untested; small (non-27B) model untested. We ran `qwen3.8:27b` on Ollama.
-- kagent `SandboxAgent` not examined. Single node, local-path PVs.
+- kagent `SandboxAgent` not examined. Single node, local-path PVs: rescheduling was proven as cordon + drain +
+  uncordon on that one node. A local-path PV is node-bound, so on several nodes the pod could only return to the
+  same node; production needs storage that can follow the pod.
+- The first A2A reply right after `restart-hermes.sh` can be empty ("no reply text from Hermes"); a second ask
+  20 s later answers. The durability check retries once.
 - Reviews post as the repo owner (the PATs belong to the owner's account), not as a separate bot identity.
 - age X25519 keys are not post-quantum. The sops-age key also sits in the last-applied annotation.
 - kagent `auth.mode: unsecure`; the UI route fronts the kagent API without auth (127.0.0.1 only). 0.10.7 offers
