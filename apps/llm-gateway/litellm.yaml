@@ -16,6 +16,10 @@ spec:
     spec:
       automountServiceAccountToken: false
       securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
         seccompProfile: {type: RuntimeDefault}
       containers:
       - name: litellm
@@ -27,6 +31,9 @@ spec:
         env:
         - {name: LITELLM_LOCAL_MODEL_COST_MAP, value: "True"}
         - {name: LITELLM_LOG, value: "INFO"}
+        # non-root (G2-fix-A): the image only writes .pyc under /app/.venv and files in /tmp at start (probe 16:40)
+        - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+        - {name: HOME, value: "/tmp"}
         - name: LITELLM_MASTER_KEY
           valueFrom:
             secretKeyRef: {name: litellm-keys, key: LITELLM_MASTER_KEY}
@@ -43,7 +50,10 @@ spec:
             drop: ["ALL"]
         volumeMounts:
         - {name: config, mountPath: /etc/litellm, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
       volumes:
+      - name: tmp
+        emptyDir: {sizeLimit: 256Mi}
       - name: config
         configMap:
           name: litellm-config

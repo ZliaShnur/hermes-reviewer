@@ -95,6 +95,29 @@ read -r _ NP_R NP_IP _ <<<"$(grep '^RESULT' <<<"$po" | tail -1)"
 if [[ ${NP_R:-} == timeout ]]; then _rec PASS "blocked: probe pod (default) -> hermes-r.hermes-review:9900"
 else _rec FAIL "blocked: probe pod (default) -> hermes-r.hermes-review:9900 (got ${NP_R:-no result}, image ${IMG:-none})"; fi
 
+step "entry policy: only the entry Envoy pods reach kagent :8083/:8080"
+# G2-fix-A: a throwaway pod in envoy-gateway-system WITHOUT the Envoy owning-gateway labels must time out on the
+# kagent controller (8083) and UI (8080) pod IPs; the entry route itself is covered by check-entry.sh. Pod deleted after.
+NP_ENTRY_POD="${NP_ENTRY_POD:-hr-np-entry-probe}"
+for t in "controller 8083" "ui 8080"; do
+  read -r comp port <<<"$t"
+  tip="$(_kc -n kagent get pods -l app.kubernetes.io/name=kagent,app.kubernetes.io/instance=kagent,app.kubernetes.io/component=$comp \
+        -o jsonpath='{.items[0].status.podIP}' 2>>"$DETAILS")"
+  po=""
+  _kc -n envoy-gateway-system delete pod "$NP_ENTRY_POD" --ignore-not-found --now --wait=true >/dev/null 2>&1
+  if [[ -n $tip && -n ${IMG:-} ]] && _kc -n envoy-gateway-system run "$NP_ENTRY_POD" --image="$IMG" --image-pull-policy=Never \
+       --restart=Never --labels=app.kubernetes.io/part-of=hermes-reviewer --command -- python -c "$_NP_PY" "$tip" "$port" "$NP_T" >>"$DETAILS" 2>&1; then
+    timeout 70 kubectl --context "$HR_CONTEXT" -n envoy-gateway-system wait "pod/$NP_ENTRY_POD" \
+      --for=jsonpath='{.status.phase}'=Succeeded --timeout=60s >>"$DETAILS" 2>&1
+    po="$(_kc -n envoy-gateway-system logs "$NP_ENTRY_POD" 2>&1)"
+  fi
+  _kc -n envoy-gateway-system delete pod "$NP_ENTRY_POD" --ignore-not-found --now --wait=true >/dev/null 2>&1
+  echo "> probe envoy-gateway-system/$NP_ENTRY_POD (no Envoy labels) -> kagent $comp $tip:$port :: $po" >>"$DETAILS"
+  read -r _ NP_R NP_IP _ <<<"$(grep '^RESULT' <<<"$po" | tail -1)"
+  if [[ ${NP_R:-} == timeout ]]; then _rec PASS "blocked: unlabelled pod (envoy-gateway-system) -> kagent $comp :$port"
+  else _rec FAIL "blocked: unlabelled pod (envoy-gateway-system) -> kagent $comp :$port (got ${NP_R:-no result}, target ${tip:-none})"; fi
+done
+
 step "default deny"
 missing=()
 for ns in "${DENY_NS[@]}"; do

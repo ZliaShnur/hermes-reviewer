@@ -53,6 +53,10 @@ spec:
         image: docker.io/nousresearch/hermes-agent:pinned-b0e5bdb03849
         imagePullPolicy: Never
         args: ["gateway", "run"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
         ports:
         - {name: api, containerPort: 8642}
         - {name: a2a, containerPort: 9900}
