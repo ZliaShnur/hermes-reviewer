@@ -63,7 +63,10 @@ k() { timeout "${KT:-30}" kubectl --context "$HR_CONTEXT" "$@" </dev/null; }
 cap() { local w="$1" left=$(( HARD_S - 240 - SECONDS )); (( left < 30 )) && left=30; echo $(( w < left ? w : left )); }
 fails_now() { local c; c=$(grep -c '^FAIL' "$RESULTS" 2>/dev/null); echo "${c:-0}"; }
 open_sample() { timeout 300 bash "$HR_ROOT/scripts/open-sample-pr.sh" --repo "$GH_REPO" --pat-file "$GH_PAT_FILE" "$@" </dev/null; }
-blogs() { KT=40 k -n "$BNS" logs deploy/pr-bridge -c bridge --since=6h 2>/dev/null |
+# Bridge threads can interleave two JSON lines on one stdout line, so a jq fromjson? pass silently drops events
+# (run 20261222-223954 saw 1 of 4 task_sent). bfirst therefore scans the raw log for every {"ts":...} object.
+blogs() { KT=40 k -n "$BNS" logs deploy/pr-bridge -c bridge --since=6h >"$DF/bridge-log.raw" 2>/dev/null
+  grep -oE '\{"ts":"[^"]+","event":"[^"]+"[^{}]*\}' "$DF/bridge-log.raw" |
   jq -cR 'fromjson? | objects | {ts, event, pr, sha, attempt, state, seconds, reviewed}' >"$DF/bridge-log.jsonl" 2>/dev/null; }
 bfirst() { blogs; jq -rs --arg e "$1" --arg s "$2" '[.[] | select(.event==$e and .sha==$s) | .ts] | first // ""' "$DF/bridge-log.jsonl" 2>/dev/null; }
 task_sent_for() { local t; t="$(bfirst task_sent "$1")"; echo "task_sent ${1:0:12}: ${t:-none}"; [[ -n $t ]]; }
