@@ -9,10 +9,14 @@
 #   [3] /collect returns the numbered diff          [4] smoke A2A call through kagent
 #   [5] second commit, delete pod hermes-review/hermes-r mid-run, resume from the journal, one review per commit
 #   [6] list_runs through kagent, journal on the PVC, spike PRs still closed + counts unchanged, no token in logs
-# No option: [0]..[6] on a new sample PR. --stage N: [0] plus stage N; stages 2, 3, 5, 6 need --keep-pr N (a sample/ PR).
+#   [7] opt-out (G8): an e2e/ PR labelled no-check while bridge polling is paused gets NO review over 3 polls;
+#       label removed -> exactly ONE review for its head. [0] and [6] also check: open no-check PRs have no review.
+# No option: [0]..[7] on a new sample PR. --stage N: [0] plus stage N; stages 2, 3, 5, 6 need --keep-pr N (a sample/ PR).
 # Results: out/verify-results.txt (PASS/FAIL/INFO/STOP + SUMMARY), details out/verify-details.log, facts out/facts/.
 # GitHub: this script only READS (gh.sh GH_READONLY=1). The only writes are made by scripts/open-sample-pr.sh
-# (stage 1: new sample/ branch + file + PR; stage 5: one commit on that sample/ branch). Never merges or closes a PR.
+# (stage 1: new sample/ branch + file + PR; stage 5: one commit on that sample/ branch; stage 7: an e2e/ branch + PR) and
+# scripts/label-pr.sh (stage 7 only: label no-check on that e2e/ PR, and creating the repo label once if it is missing).
+# Stage 7 pauses bridge polling via /control and restores it on every exit. Never merges or closes a PR.
 # Token: HR_PAT_FILE or --pat-file; read only by gh.sh into a 0600 header file in /dev/shm/hermes-reviewer
 # (deleted on every exit). In-cluster tokens are read inside the pods (scripts/lib/incluster.sh). No set -x.
 # Hard limits: whole script 75 min (re-exec under timeout), review wait 25 min per commit, every call has a timeout.
@@ -26,10 +30,10 @@ if [[ -z ${HR_VERIFY_UNDER_TIMEOUT:-} ]]; then
 fi
 
 ONLY=""; KEEP_PR=""; REPO_ARG=""; PAT_ARG=""
-usage() { echo "usage: verify.sh [--stage 0-6] [--keep-pr N] [--repo OWNER/NAME] [--pat-file PATH]" >&2; exit 2; }
+usage() { echo "usage: verify.sh [--stage 0-7] [--keep-pr N] [--repo OWNER/NAME] [--pat-file PATH]" >&2; exit 2; }
 while (( $# )); do
   case "$1" in
-    --stage) ONLY="${2:-}"; [[ $ONLY =~ ^[0-6]$ ]] || usage; shift 2 ;;
+    --stage) ONLY="${2:-}"; [[ $ONLY =~ ^[0-7]$ ]] || usage; shift 2 ;;
     --keep-pr) KEEP_PR="${2:-}"; [[ $KEEP_PR =~ ^[0-9]+$ ]] || usage; shift 2 ;;
     --repo) REPO_ARG="${2:-}"; shift 2 || usage ;;
     --pat-file) PAT_ARG="${2:-}"; shift 2 || usage ;;
@@ -47,8 +51,10 @@ GH_REPO=""
 GH_READONLY=1
 # shellcheck source=lib/gh.sh
 source "$HR_ROOT/scripts/lib/gh.sh"
-SCAN_TMP=""
-cleanup() { gh_cleanup; rm -f "${SCAN_TMP:-/nonexistent}"; }
+SCAN_TMP=""; POLL_RESTORE=""
+# stage 7: put bridge polling back to what it was if the script ends while polling is paused
+cleanup() { [[ $POLL_RESTORE == true ]] && bridge_call POST /control '{"polling": true}' >/dev/null 2>&1
+            gh_cleanup; rm -f "${SCAN_TMP:-/nonexistent}"; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 cd "$HR_ROOT" || exit 2
@@ -126,6 +132,21 @@ spike_closed_ok() { # PRs #1-#3 closed + not merged, no spike05/* ref left (scri
   return $rc
 }
 open_sample() { timeout 300 bash "$HR_ROOT/scripts/open-sample-pr.sh" --repo "$GH_REPO" --pat-file "$GH_PAT_FILE" "$@" </dev/null; }
+label_pr() { timeout 200 bash "$HR_ROOT/scripts/label-pr.sh" --repo "$GH_REPO" --pat-file "$GH_PAT_FILE" "$@" </dev/null; }
+nocheck_untouched() { # G8: every open PR labelled no-check has NO marker review for its current head
+  local rows n sha m c=0 rc=0
+  gh_api GET "/repos/$GH_REPO/pulls?state=open&per_page=100" || { echo "pulls http $GH_CODE"; return 1; }
+  rows="$(jq -r '.[] | select([.labels[]?.name | ascii_downcase] | index("no-check")) | "\(.number) \(.head.sha)"' "$GH_OUT")"
+  while read -r n sha; do
+    [[ $n =~ ^[0-9]+$ ]] || continue; c=$((c + 1))
+    if gh_api GET "/repos/$GH_REPO/pulls/$n/reviews?per_page=100"; then
+      m="$(jq --arg m "<!-- hermes-review commit:$sha -->" '[.[] | select((.body // "") | contains($m))] | length' "$GH_OUT")"
+      echo "pr$n head ${sha:0:12} marker_reviews=$m"; [[ $m == 0 ]] || rc=1
+    else echo "pr$n reviews http $GH_CODE"; rc=1; fi
+  done <<<"$rows"
+  echo "open no-check PRs: $c"
+  return $rc
+}
 
 # pod / PVC
 pod_uid() { k -n "$HNS" get pod "$HPOD" -o jsonpath='{.metadata.uid}' 2>/dev/null; }
@@ -224,6 +245,10 @@ else
     "baseline: $(grep '^pr' "$MARK_BASE" | tr '\n' ' ')/ now: $(tr '\n' ' ' <"$FACTS/spike-pr-markers-now.txt")"
 fi
 check "[0] spike PRs #1-#3 closed, not merged, no spike05/* branch, marker review counts == baseline" spike_closed_ok
+check "[0] open PRs labelled no-check have no review for their head" nocheck_untouched
+bridge_call GET /status >"$VF/bridge-status-0.txt" 2>&1
+info "[0] bridge polling (stage 7 pauses it and restores it on exit; a SIGKILL would leave it paused)" \
+  "$(body_of "$VF/bridge-status-0.txt" | jq -r '.polling' 2>/dev/null || echo unreadable) (HTTP $(code_of "$VF/bridge-status-0.txt"))"
 if gh_api GET "/repos/$GH_REPO/pulls?state=open&per_page=100"; then
   info "[0] open PRs (number head)" "$(jq -r '[.[] | "#\(.number) \(.head.ref)"] | join(", ")' "$GH_OUT")"
 fi
@@ -243,7 +268,7 @@ if [[ -n $KEEP_PR ]]; then
 fi
 end_stage
 
-if [[ -n $ONLY ]]; then STAGES=("$ONLY"); else STAGES=(1 2 3 4 5 6); fi
+if [[ -n $ONLY ]]; then STAGES=("$ONLY"); else STAGES=(1 2 3 4 5 6 7); fi
 [[ $ONLY == 0 ]] && STAGES=()
 need_pr() { [[ -n $PR && $SHA1 =~ ^[0-9a-f]{40}$ ]] || stop "stage $1 needs a sample PR: run without --stage, or pass --keep-pr N"; }
 [[ -z $ONLY && -n $KEEP_PR ]] && stop "--keep-pr needs --stage N (a full run opens its own PR)"
@@ -388,7 +413,65 @@ check "[6] journal on the PVC holds both runs" bash -c '[[ -n $2 && -n $3 ]] && 
   _ "$VF/journal-ls.txt" "$SHA1" "$SHA2" "$PR"
 spike_markers >"$FACTS/spike-pr-markers-now.txt"
 check "[6] spike PRs #1-#3 still closed, not merged, no spike05/*, marker review counts unchanged" spike_closed_ok
+check "[6] open PRs labelled no-check still have no review for their head" nocheck_untouched
 check "[6] bridge and relay logs carry no token" logs_token_free
+end_stage ;;
+# ================================================================ [7] no-check opt-out (G8)
+7)
+[[ -z $ONLY ]] && (( SECONDS > 2700 )) && stop "budget: ${SECONDS}s used before stage 7 (soft limit 2700 s); rerun with --stage 7"
+stage 7 "Opt-out: an e2e/ PR labelled no-check gets no review over 3 polls; label removed -> exactly ONE review for its head"
+PS="$(k -n "$BNS" exec deploy/pr-bridge -c bridge -- printenv POLL_S 2>/dev/null | tr -d '\r\n')" || PS=""
+if [[ $PS =~ ^[0-9]+ ]]; then PS="${BASH_REMATCH[0]}"; else PS=60; fi
+(( PS >= 5 && PS <= 300 )) || PS=60
+info "[7] bridge POLL_S (s)" "$PS"
+label_pr --ensure >"$VF/label-ensure.txt" 2>"$VF/label-ensure.err"; LRC=$?
+info "[7] repo label no-check" "$(tr '\n' ' ' <"$VF/label-ensure.txt") rc=$LRC $(head -c 300 "$VF/label-ensure.err")"
+(( LRC == 3 )) && stop "NEED_LABEL: create the label no-check in the repo (Issues > Labels); the sample-PR token could not create it"
+verdict "[7] label no-check exists in the repo (or was created once)" "$LRC" || stop "label check failed (out/facts/verify/label-ensure.err)"
+bridge_call GET /status >"$VF/bridge-status-7.txt" 2>&1
+P0="$(body_of "$VF/bridge-status-7.txt" | jq -r '.polling' 2>/dev/null)"
+info "[7] bridge polling before the stage" "${P0:-unreadable} (HTTP $(code_of "$VF/bridge-status-7.txt"))"
+[[ $P0 == true ]] || stop "pr-bridge polling is '${P0:-unreadable}', stage 7 needs it running (POST /control {polling:true})"
+POLL_RESTORE=true
+bridge_call POST /control '{"polling": false}' >"$VF/control-pause.txt" 2>&1
+ctl_is() { [[ $(code_of "$1") == 200 ]] && body_of "$1" | jq -e --argjson p "$2" '.polling == $p' >/dev/null; }
+check "[7] bridge polling paused via /control" ctl_is "$VF/control-pause.txt" false || stop "could not pause bridge polling"
+open_sample --prefix e2e/ >"$VF/e2e-pr.txt" 2>"$VF/e2e-pr.err"
+EPR="$(sed -n 's/^PR_NUMBER=//p' "$VF/e2e-pr.txt")"; ESHA="$(sed -n 's/^HEAD_SHA=//p' "$VF/e2e-pr.txt")"
+info "[7] open-sample-pr.sh --prefix e2e/" "$(tr '\n' ' ' <"$VF/e2e-pr.txt") $(head -c 300 "$VF/e2e-pr.err")"
+[[ $EPR =~ ^[0-9]+$ && $ESHA =~ ^[0-9a-f]{40}$ ]] && grep -q '^BRANCH=e2e/' "$VF/e2e-pr.txt"
+verdict "[7] e2e/ PR opened while polling is paused (PR $EPR)" $? || stop "could not open the e2e/ PR (out/facts/verify/e2e-pr.err)"
+printf 'E2E_PR=%s\nE2E_SHA=%s\n' "$EPR" "$ESHA" >"$FACTS/verify-e2e-pr.txt"
+label_pr --add "$EPR" >"$VF/label-add.txt" 2>"$VF/label-add.err"
+verdict "[7] label no-check added to PR $EPR (polling still paused)" $? \
+  || stop "could not add the label (out/facts/verify/label-add.err); PR $EPR is unlabelled and will get one normal review"
+lbl_listed() { gh_api GET "/repos/$GH_REPO/pulls?state=open&per_page=100" || return 1
+  jq -e --argjson n "$EPR" '[.[] | select(.number == $n) | .labels[]?.name] | index("no-check") != null' "$GH_OUT" >/dev/null; }
+check "[7] the open-PR list (what the bridge reads) shows PR $EPR with no-check" wait_for 120 5 lbl_listed \
+  || stop "PR $EPR label not visible in the PR list after 120 s"
+bridge_call POST /control '{"polling": true}' >"$VF/control-resume.txt" 2>&1
+check "[7] bridge polling resumed" ctl_is "$VF/control-resume.txt" true || stop "could not resume bridge polling"
+POLL_RESTORE=""
+sleep "$(cap $(( 3 * PS + 15 )))"
+reviews_e() { gh_api GET "/repos/$GH_REPO/pulls/$EPR/reviews?per_page=100" && cp -f "$GH_OUT" "$VF/reviews-e2e.json"; }
+emarker_n() { jq --arg m "<!-- hermes-review commit:$1 -->" '[.[] | select((.body // "") | contains($m))] | length' "$VF/reviews-e2e.json" 2>/dev/null || echo 0; }
+has_review_e() { reviews_e || { echo "GitHub reviews: HTTP $GH_CODE"; return 1; }; local n; n="$(emarker_n "$1")"; echo "marker reviews for ${1:0:12}: $n"; (( n >= 1 )); }
+reviews_e || stop "could not read the reviews of PR $EPR"
+check "[7] no review for ${ESHA:0:12} after 3 polls with no-check (GitHub)" test "$(emarker_n "$ESHA")" = 0
+check "[7] no task_sent for ${ESHA:0:12} in the bridge log" test "$(bcount task_sent "$ESHA")" = 0
+info "[7] bridge skipped_no_check log lines for ${ESHA:0:12}" "$(bcount skipped_no_check "$ESHA") (info: log lines can fuse)"
+bridge_call GET /status >"$VF/bridge-status-7b.txt" 2>&1
+info "[7] /status skipped[$EPR]" "$(body_of "$VF/bridge-status-7b.txt" | jq -c --arg n "$EPR" '.skipped[$n] // "none"' 2>/dev/null)"
+label_pr --remove "$EPR" >"$VF/label-remove.txt" 2>"$VF/label-remove.err"
+verdict "[7] label no-check removed from PR $EPR" $? || stop "could not remove the label (out/facts/verify/label-remove.err)"
+T7R=$SECONDS
+check "[7] review appears for ${ESHA:0:12} after the label is removed (25 min max)" wait_for "$(left_of 1500 "$T7R")" 20 has_review_e "$ESHA"
+info "[7] seconds from label removal to the review" "$((SECONDS - T7R))"
+sleep "$(cap $(( PS + 15 )))"
+reviews_e
+check "[7] exactly ONE review with marker for ${ESHA:0:12} (one poll later)" test "$(emarker_n "$ESHA")" = 1
+check "[7] the review is a COMMENT on commit ${ESHA:0:12}" jq -e --arg m "<!-- hermes-review commit:$ESHA -->" --arg s "$ESHA" \
+  '[.[] | select((.body // "") | contains($m))][0] | .state == "COMMENTED" and .commit_id == $s' "$VF/reviews-e2e.json"
 end_stage ;;
 esac
 done

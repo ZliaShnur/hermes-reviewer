@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# open-sample-pr.sh --repo OWNER/NAME --pat-file PATH [--second-commit N]
+# open-sample-pr.sh --repo OWNER/NAME --pat-file PATH [--prefix sample/|e2e/] [--second-commit N]
 # Opens a sample pull request with KNOWN PROBLEMS so the Hermes review bot has something to review (ported from
 # spikes/05-workflow/open-sample-pr.sh). GitHub REST only (bash, curl, jq, base64; no git clone, no git push).
 #   (no option)        -> new branch sample/<UTC timestamp> from the default branch's head commit, one new file
 #                         samples/user_lookup.py (one commit), PR titled "[sample] Add user lookup helpers (<ts>)"
 #   --second-commit N  -> one more commit (two more known problems) on PR N's sample/ branch
+#   --prefix e2e/      -> the same, on a branch e2e/<UTC timestamp> (verify.sh stage [7], G8); only sample/ or e2e/
 # Output (stdout, machine-readable, nothing else): PR_NUMBER= HEAD_SHA= BRANCH= PR_URL=. Errors on stderr, exit 1.
 # Safety (the repo is also the public submission repo):
 #   - creates/updates only branches named sample/<...>; refuses any PR whose head is not sample/<...> or in a fork;
@@ -19,14 +20,16 @@ export GIT_TERMINAL_PROMPT=0
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die() { echo "open-sample-pr: $*" >&2; exit 1; }
 
-REPO_ARG=""; PAT_ARG=""; SECOND=""
+REPO_ARG=""; PAT_ARG=""; SECOND=""; PFX=""
 while (( $# )); do
   case "$1" in
     --repo) REPO_ARG="${2:-}"; shift 2 || die "--repo needs OWNER/NAME" ;;
     --pat-file) PAT_ARG="${2:-}"; shift 2 || die "--pat-file needs a path" ;;
     --second-commit) SECOND="${2:-}"; shift 2 || die "--second-commit needs a PR number"
                      [[ $SECOND =~ ^[0-9]+$ ]] || die "usage: --second-commit <pr-number>" ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    --prefix) PFX="${2:-}"; shift 2 || die "--prefix needs sample/ or e2e/"
+              [[ $PFX == sample/ || $PFX == e2e/ ]] || die "--prefix must be sample/ or e2e/" ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
     *) die "unknown argument '$1' (usage: --repo OWNER/NAME --pat-file PATH [--second-commit N])" ;;
   esac
 done
@@ -35,6 +38,7 @@ GH_PAT_FILE="${PAT_ARG:-${HR_PAT_FILE:-}}"
 GH_READONLY=0
 # shellcheck source=lib/gh.sh
 source "$HERE/lib/gh.sh"
+GH_BRANCH_PREFIX="${PFX:-sample/}"   # gh.sh sets sample/; its write guard accepts sample/ and e2e/ only
 trap gh_cleanup EXIT
 trap 'exit 130' INT TERM HUP
 for t in curl jq base64 timeout; do command -v "$t" >/dev/null || die "$t missing"; done
