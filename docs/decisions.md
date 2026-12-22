@@ -44,6 +44,9 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 - **gVisor platform ptrace.** systrap fails on the WSL kernel. Same isolation model, slower syscalls.
 - **Hermes hardening variant B:** non-root uid/gid 10000, seccomp RuntimeDefault, no SA token, memory emptyDir
   at `/run` for s6.
+- **Least privilege, 22 Dec:** the relay runs under its own SA `hermes-review-relay` with no API token; kagent-ui
+  and kagent-postgresql mount no SA token (Flux postRenderers); agent-sandbox-controller runs non-root 65532,
+  read-only rootfs, drop ALL, seccomp RuntimeDefault. LiteLLM runs as uid 1000; Hermes has APE false + drop ALL.
 - **A2A auth by named peer** (`kagent-relay`), not a shared bearer token.
 - **LiteLLM in cluster**, one alias `reviewer`: a provider switch is one Git change.
 - **Trigger: polling every 60 s.** smee was the plan; it was cut.
@@ -95,13 +98,18 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 - kagent `SandboxAgent` not examined. Single node, local-path PVs.
 - Reviews post as the repo owner (the PATs belong to the owner's account), not as a separate bot identity.
 - age X25519 keys are not post-quantum. The sops-age key also sits in the last-applied annotation.
-- kagent `auth.mode: unsecure`; the UI route fronts the kagent API without auth (127.0.0.1 only).
-- Relay runs on runc; the kagent-made relay keeps an SA token.
+- kagent `auth.mode: unsecure`; the UI route fronts the kagent API without auth (127.0.0.1 only). 0.10.7 offers
+  only `trusted-proxy`, which needs oauth2-proxy and an OIDC provider.
+- Relay runs on runc.
 - Hermes holds the LiteLLM master key: LiteLLM runs stateless (no DB), so virtual keys are not available. Only
   Hermes can reach :4000 (NetworkPolicy, proven by check-network allow + deny) and there is one model route.
 - pr-bridge `task_sent` log line is unreliable (journal + review are the proof). SIGKILL leaves a `/dev/shm`
   header file.
-- Node-restart fail-open test was cut. Controller egress to 172.30.0.0/16:6443 is broad.
+- Node-restart fail-open test was cut. Controller egress to 172.30.0.0/16:6443 is broad: the kind control-plane IP
+  (172.30.0.2 today) is not guaranteed to stay the same after a rebuild, so it was not narrowed to /32.
+- kagent-controller keeps the chart's cluster-wide ClusterRoles (0.10.7 chart; a namespaced mode was not examined).
+- pr-bridge `/publish` does not apply the skip rule (`no-check`, draft): the agent could publish on a skipped PR.
+  The bridge never sends a task for one.
 - Agent card path is `agent-card.json` (A2A 0.3).
 - `teardown.sh` was run only with `--dry-run`.
 
@@ -113,6 +121,8 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
   (systrap works), a supported custom SandboxConfig with a ptrace runsc asset, or the microvm class (WSL has KVM).
   Keep the UI startupProbe fix (1.1.0 still ships the 3 s probe); the controller DB wait comes upstream (#3805).
 - LiteLLM with its own Postgres and a per-client virtual key with a budget, instead of the master key in Hermes.
+- One shared skip rule in pr-bridge `/publish`. Controller egress to the API server /32, with a check that the
+  `kubernetes` EndpointSlice IP equals the policy IP. kagent `trusted-proxy` auth with oauth2-proxy + OIDC.
 - Network storage instead of local-path PVs.
 - Calico or Cilium only if the restart fail-open reproduces.
 - Post-quantum age keys; server-side apply for `flux-system/sops-age`.
