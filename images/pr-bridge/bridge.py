@@ -79,10 +79,10 @@ class Config:
         self.port = int(e.get("PORT", "8080"))
         self.max_patch_chars = int(e.get("MAX_PATCH_CHARS", "60000"))
         self.gh_timeout = float(e.get("GITHUB_TIMEOUT", "30"))
-        # Safety (the review repo also holds older PRs): the trigger only looks at PRs whose head
-        # branch starts with HEAD_PREFIX (default "sample/"; set to "" or whitespace only, the trigger refuses
-        # to poll) and whose number is >= min_pr (set via /control).
-        self.head_prefix = e.get("HEAD_PREFIX", "sample/").strip()
+        # Which PRs the trigger reviews: every open PR whose number is >= min_pr (set via /control), except
+        # PRs labelled SKIP_LABEL (default "no-check", case-insensitive), drafts (until ready for review) and
+        # spike05/* heads. SKIP_LABEL set to "" or whitespace only: the trigger refuses to poll (fail closed).
+        self.skip_label = e.get("SKIP_LABEL", "no-check").strip()
         self.min_pr = int(e.get("MIN_PR", "0"))
 
 
@@ -232,7 +232,9 @@ class Bridge:
         self.inflight = None     # sha of the task being sent
         self.wake = threading.Event()
         self.threads = []
-        self._prefix_warned = False
+        self._label_warned = False
+        self.skipped = {}        # pr -> {sha, reason}; logged once per (pr, sha, reason)
+        self._skip_logged = set()
 
     @property
     def repo(self):
@@ -364,18 +366,34 @@ class Bridge:
 
     def poll_once(self, only_pr=None, force=False):
         actions = []
-        if not self.cfg.head_prefix:      # fail closed: an empty prefix would match every PR in the repo
-            if not self._prefix_warned:
-                self._prefix_warned = True
-                log(event="poll_refused", reason="HEAD_PREFIX is empty; refusing to poll (set it, e.g. sample/)")
-            return [{"action": "refused", "reason": "HEAD_PREFIX empty"}]
-        pulls = self.gh.get_all(f"/repos/{self.repo}/pulls?state=open&per_page=50", max_pages=2)
+        if not self.cfg.skip_label:       # fail closed: a bad config must never silently drop the opt-out
+            if not self._label_warned:
+                self._label_warned = True
+                log(event="poll_refused", reason="SKIP_LABEL is empty; refusing to poll (set it, e.g. no-check)")
+            return [{"action": "refused", "reason": "SKIP_LABEL empty"}]
+        pulls = self.gh.get_all(f"/repos/{self.repo}/pulls?state=open&per_page=100", max_pages=10)
+        if len(pulls) >= 1000:
+            log(event="pulls_cap_hit", count=len(pulls), note="only the first 1000 open PRs are polled")
+        skip = self.cfg.skip_label.lower()
+        seen = set()
         for p in pulls:
             pr, sha = p["number"], p["head"]["sha"]
             if only_pr is not None and pr != only_pr:
                 continue
-            if not str((p.get("head") or {}).get("ref") or "").startswith(self.cfg.head_prefix) or pr < self.cfg.min_pr:
+            if pr < self.cfg.min_pr:
                 continue
+            seen.add(pr)
+            labels = {str((x or {}).get("name") or "").strip().lower() for x in (p.get("labels") or [])}
+            ref = str((p.get("head") or {}).get("ref") or "")
+            reason = ("no_check" if skip in labels else "draft" if p.get("draft") is True
+                      else "spike05" if ref.startswith("spike05/") else None)
+            if reason:                    # no state for a skipped head: once it is eligible, it is reviewed once
+                self.skipped[pr] = {"sha": sha, "reason": reason}
+                if (pr, sha, reason) not in self._skip_logged:
+                    self._skip_logged.add((pr, sha, reason))
+                    log(event=f"skipped_{reason}", pr=pr, sha=sha)
+                continue
+            self.skipped.pop(pr, None)
             st = self.state.setdefault(sha, {"pr": pr, "attempts": 0, "last_try": 0.0, "done": False, "results": []})
             if not st["done"] and self.marker_reviews(pr, sha):
                 st["done"] = True
@@ -400,6 +418,9 @@ class Bridge:
             self.threads.append(t)
             t.start()
             actions.append({"pr": pr, "sha": sha, "action": "sent", "attempt": st["attempts"], "forced": force})
+        if only_pr is None:
+            for pr in [k for k in self.skipped if k not in seen]:
+                self.skipped.pop(pr, None)
         return actions
 
     def loop(self):
@@ -417,7 +438,8 @@ class Bridge:
     def status(self):
         with self.lock:
             return {"repo": self.repo, "polling": self.cfg.polling, "inflight": self.inflight,
-                    "head_prefix": self.cfg.head_prefix, "min_pr": self.cfg.min_pr,
+                    "skip_label": self.cfg.skip_label, "min_pr": self.cfg.min_pr,
+                    "skipped": {str(k): dict(v) for k, v in self.skipped.items()},
                     "commits": {s: {k: v for k, v in st.items()} for s, st in self.state.items()}}
 
 
@@ -522,7 +544,7 @@ def main():
         raise SystemExit("GITHUB_REPO must be owner/name")
     b = Bridge(cfg)
     log(event="start", repo=cfg.repo, api=cfg.api, kagent_url=cfg.kagent_url, poll_s=cfg.poll_s, polling=cfg.polling,
-        retry_s=cfg.retry_s, max_attempts=cfg.max_attempts, head_prefix=cfg.head_prefix, token_file_present=os.path.exists(cfg.token_file))
+        retry_s=cfg.retry_s, max_attempts=cfg.max_attempts, skip_label=cfg.skip_label, token_file_present=os.path.exists(cfg.token_file))
     threading.Thread(target=b.loop, daemon=True).start()
     serve(b).serve_forever()
 

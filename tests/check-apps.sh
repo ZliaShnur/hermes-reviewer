@@ -98,13 +98,15 @@ check 'live ConfigMap hermes-review-config still contains the literal ${LITELLM_
 
 step "pr-bridge ($BNS)"
 bridge_ok() {
-  local repo pre
+  local repo lab pre
   timeout 70 kubectl --context "$HR_CONTEXT" -n "$BNS" rollout status deploy/pr-bridge --timeout=60s || return 1
   repo="$(k -n "$BNS" exec deploy/pr-bridge -c bridge -- printenv GITHUB_REPO)"
-  pre="$(k -n "$BNS" exec deploy/pr-bridge -c bridge -- printenv HEAD_PREFIX)"
-  echo "GITHUB_REPO=$repo HEAD_PREFIX=$pre"; [[ $repo == "$REPO_WANT" && $pre == sample/ ]]
+  lab="$(k -n "$BNS" exec deploy/pr-bridge -c bridge -- printenv SKIP_LABEL)" || lab=""
+  pre="$(k -n "$BNS" exec deploy/pr-bridge -c bridge -- printenv HEAD_PREFIX)" || pre=""
+  echo "GITHUB_REPO=$repo SKIP_LABEL=$lab HEAD_PREFIX=${pre:-<unset>}"
+  [[ $repo == "$REPO_WANT" && $lab == no-check && -z $pre ]]
 }
-check "pr-bridge Ready, GITHUB_REPO=$REPO_WANT, HEAD_PREFIX=sample/" wait_for "$(( W > 1 ? 180 : 1 ))" 5 bridge_ok
+check "pr-bridge Ready, GITHUB_REPO=$REPO_WANT, SKIP_LABEL=no-check, HEAD_PREFIX unset" wait_for "$(( W > 1 ? 180 : 1 ))" 5 bridge_ok
 IC_NOAUTH=1 bridge_call POST /collect '{"pr": 1}' >"$FACTS/bridge-collect-noauth.txt" 2>&1
 check "/collect without token -> 401" test "$(code_of "$FACTS/bridge-collect-noauth.txt")" = 401
 # Rejected before any GitHub call (bridge.publish checks the event first); PR 1 exists, the SHA is a dummy.

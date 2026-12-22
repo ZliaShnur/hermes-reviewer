@@ -1,7 +1,7 @@
 # pr-bridge in namespace review. Holds the GitHub PAT (Secret github-pat, file mount, never env) and the internal
 # token the plugin uses (Secret pr-bridge-token). Exactly one process (replicas 1 + Recreate): its publish lock is
 # what makes check-then-post atomic. Runs on runc, hardened (needs egress to api.github.com).
-# Polls only PRs whose head branch starts with HEAD_PREFIX; polling starts on (POLL_START_PAUSED=0).
+# Reviews every open PR except drafts and PRs labelled SKIP_LABEL (no-check); polling starts on (POLL_START_PAUSED=0).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -25,13 +25,13 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
       - name: bridge
-        image: localhost/pr-bridge:a269bcd509c0
+        image: localhost/pr-bridge:792b612abfa2
         imagePullPolicy: Never
         ports:
         - {name: http, containerPort: 8080}
         env:
         - {name: GITHUB_REPO, value: "${GITHUB_REPO}"}
-        - {name: HEAD_PREFIX, value: "sample/"}
+        - {name: SKIP_LABEL, value: "no-check"}
         - {name: POLL_S, value: "60"}
         - {name: RETRY_S, value: "60"}
         - {name: MAX_ATTEMPTS, value: "8"}

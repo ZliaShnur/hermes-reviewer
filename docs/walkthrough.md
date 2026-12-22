@@ -74,6 +74,9 @@ flux-system	secrets          	main@sha1:b5d3aa8d	False    	True 	Applied revisio
 
 ## 3. Review on a sample PR (`scripts/verify.sh`, stage 2)
 
+Captured on 21 Dec, before G8: the `[0] pr-bridge` lines below still show the old `HEAD_PREFIX=sample/`
+check; since G8 it checks `SKIP_LABEL=no-check` and `HEAD_PREFIX` unset (every PR except `no-check` and drafts).
+
 Stage 2 of the first full run had 1 FAIL (the unreliable `task_sent` log line, now INFO). The rerun of stage 2 on the same PR:
 
 ```

@@ -203,10 +203,12 @@ workloads_ok() {
 check "[0] workloads Ready (kagent-controller, Agent $AGENT + relay, pr-bridge, Sandbox $HPOD /health)" wait_for 600 10 workloads_ok \
   || stop "workloads not Ready after 10 min"
 B_REPO="$(k -n "$BNS" exec deploy/pr-bridge -c bridge -- printenv GITHUB_REPO 2>/dev/null | tr -d '\r\n')"
-B_PREFIX="$(k -n "$BNS" exec deploy/pr-bridge -c bridge -- printenv HEAD_PREFIX 2>/dev/null | tr -d '\r\n')"
+B_LABEL="$(k -n "$BNS" exec deploy/pr-bridge -c bridge -- printenv SKIP_LABEL 2>/dev/null | tr -d '\r\n')" || B_LABEL=""
+B_PREFIX="$(k -n "$BNS" exec deploy/pr-bridge -c bridge -- printenv HEAD_PREFIX 2>/dev/null | tr -d '\r\n')" || B_PREFIX=""
 GH_REPO="${REPO_ARG:-${HR_REPO:-$B_REPO}}"
-check "[0] pr-bridge GITHUB_REPO=$GH_REPO, HEAD_PREFIX=sample/" bash -c '[[ -n $1 && $1 == "$2" && $3 == sample/ ]]' _ "$B_REPO" "$GH_REPO" "$B_PREFIX" \
-  || stop "pr-bridge repo/prefix ('$B_REPO', '$B_PREFIX') does not match '$GH_REPO', sample/"
+check "[0] pr-bridge GITHUB_REPO=$GH_REPO, SKIP_LABEL=no-check, HEAD_PREFIX unset" \
+  bash -c '[[ -n $1 && $1 == "$2" && $3 == no-check && -z $4 ]]' _ "$B_REPO" "$GH_REPO" "$B_LABEL" "$B_PREFIX" \
+  || stop "pr-bridge repo/label ('$B_REPO', '$B_LABEL', HEAD_PREFIX '$B_PREFIX') does not match '$GH_REPO', no-check, unset"
 GH_MSG="$(gh_inputs_ok)" || stop "GitHub input: $GH_MSG"
 gh_setup || stop "could not create the token header file in $GH_TMP_DIR"
 repo_ok() { gh_api GET "/repos/$GH_REPO" || { echo "HTTP $GH_CODE"; return 1; }; jq -c '{default_branch, private, permissions}' "$GH_OUT"; }

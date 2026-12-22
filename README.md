@@ -2,7 +2,8 @@
 
 A local Kubernetes PR reviewer. Flux reconciles this repo's `main` branch into a kind cluster `hermes`. In the cluster,
 Hermes runs in an agent-sandbox Sandbox under gVisor, is reached only through kagent, and posts exactly one advisory
-COMMENT review per commit on sample pull requests. The review survives a pod delete mid-run (run journal on a PVC).
+COMMENT review per commit on every open pull request
+(except drafts and PRs labelled `no-check`, see below). The review survives a pod delete mid-run (run journal on a PVC).
 
 - Design: [docs/design.md](docs/design.md). Decision record (choices, limits, next): [docs/decisions.md](docs/decisions.md).
 - Real terminal output from the build: [docs/walkthrough.md](docs/walkthrough.md). Pinned versions: [versions.md](versions.md).
@@ -57,6 +58,17 @@ Run everything from the repo root, as root in the Linux distro (bootstrap instal
 
 Before any push, `scripts/secret-scan.sh` runs (also as `.githooks/pre-push`) and refuses tokens, keys and private paths.
 Every script writes `out/<name>-results.txt` (PASS/FAIL/INFO/STOP lines); `out/` is not in Git.
+
+## Which PRs get a review
+
+pr-bridge polls the open PRs every 60 s and reviews the head commit of each one, once (a marker in the review
+makes it exactly-once across restarts and review pages). Skipped:
+- PRs with the label **`no-check`** (env `SKIP_LABEL`, case-insensitive). To opt out, add the label before the
+  next poll. Remove it to get the current head reviewed once; commits pushed while the label was set are not
+  reviewed. A label added while a review is running lets that one review finish, later commits are skipped.
+- **Draft** PRs, until they are marked ready for review (then the current head is reviewed).
+- Heads on `spike05/` (old spike branches; `scripts/cleanup-github.sh` deleted them, which closed PRs #1-#3).
+An empty `SKIP_LABEL` makes pr-bridge refuse to poll (fail closed), so a bad config never reviews silently.
 
 ## Entry point
 
