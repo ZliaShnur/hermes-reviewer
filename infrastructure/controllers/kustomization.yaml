@@ -17,6 +17,28 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy
         value: IfNotPresent
+  # G2-fix-B: the vendored manifest sets no securityContext. Non-root, no privilege escalation, no capabilities,
+  # RuntimeDefault seccomp, read-only root filesystem (the controller writes nothing to disk).
+  - target:
+      kind: Deployment
+      name: agent-sandbox-controller
+      namespace: agent-sandbox-system
+    patch: |-
+      - op: add
+        path: /spec/template/spec/securityContext
+        value:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          seccompProfile:
+            type: RuntimeDefault
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext
+        value:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
 configMapGenerator:
   - name: kagent-values
     namespace: kagent

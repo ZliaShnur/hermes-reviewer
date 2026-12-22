@@ -1,0 +1,10 @@
+# G2-fix-B: repo-owned ServiceAccount for the A2A relay (BYO Agent hermes-review). The relay never calls the
+# Kubernetes API, so no RBAC and no auto-mounted API token. Without spec.byo.deployment.serviceAccountName kagent
+# 0.10.7 creates SA kagent/hermes-review with the default (automount on). kagent's own projected kagent-token
+# volume is not affected by automount.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hermes-review-relay
+  namespace: kagent
+automountServiceAccountToken: false

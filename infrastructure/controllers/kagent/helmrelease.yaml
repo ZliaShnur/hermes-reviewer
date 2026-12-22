@@ -52,6 +52,22 @@ spec:
                     resources:
                       requests: {cpu: 10m, memory: 16Mi}
                       limits: {cpu: 100m, memory: 64Mi}
+          # G2-fix-B: chart 0.10.7 has no automount value; kagent-ui and kagent-postgresql never call the Kubernetes
+          # API, so their pods get no API token (the controller keeps its token: it needs the API).
+          - target:
+              kind: Deployment
+              name: kagent-ui
+            patch: |
+              - op: add
+                path: /spec/template/spec/automountServiceAccountToken
+                value: false
+          - target:
+              kind: Deployment
+              name: kagent-postgresql
+            patch: |
+              - op: add
+                path: /spec/template/spec/automountServiceAccountToken
+                value: false
   valuesFrom:
     - kind: ConfigMap
       name: kagent-values
