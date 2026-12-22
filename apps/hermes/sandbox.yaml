@@ -15,7 +15,7 @@ spec:
   podTemplate:
     metadata:
       annotations:
-        hermes.dev/config-rev: "dur-20261222204415"   # scripts/check-durability.sh D2 (rollout from Git) sets it
+        hermes.dev/config-rev: "dur-20261222212918"   # scripts/check-durability.sh D2 (rollout from Git) sets it
       labels:
         app: hermes-r
     spec:
