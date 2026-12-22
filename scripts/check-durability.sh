@@ -155,7 +155,7 @@ state_block() {
   check "[$L] run history: journal count >= baseline $N0" test "${n:-0}" -ge "$N0"
   mem="$(mem_state)"; info "[$L] memory store sha256 / sentinel / bytes" "${mem:-unreadable}"
   check "[$L] memory store: sentinel present, sha256 unchanged" test "${mem%% *}" = "$MEM0" -a "$(awk '{print $2}' <<<"$mem")" = 1
-  ask_ctx "What was the code word I gave you earlier in this conversation? Reply with only the code word." "$DF/recall-$L.txt"
+  ask_ctx "What was the public reference label I gave you earlier in this conversation? Reply with only the label." "$DF/recall-$L.txt"
   rc="$(reply_of "$DF/recall-$L.txt")"; info "[$L] recall reply (HTTP / text)" "$(tail -1 "$DF/recall-$L.txt") / $(cut -c1-200 <<<"$rc")"
   check "[$L] conversation history: same contextId recalls $WORD" grep -qF -- "$WORD" <<<"$rc"
   conv="$(IC_T=60 hermes_py "$_CONV_PY" "$CTX" </dev/null 2>>"$DETAILS" | tail -1)"; info "[$L] files on the PVC naming $CTX (name size)" "${conv:-none}"
@@ -178,9 +178,9 @@ mem_write() { IC_T=40 hermes_py "$_MEM_W_PY" "$SENT" </dev/null | grep -q writte
 check "[B] memory sentinel written into /opt/data/memories/MEMORY.md" mem_write
 M="$(mem_state)"; MEM0="${M%% *}"; info "[B] memory store sha256 / sentinel / bytes" "${M:-unreadable}"
 [[ $MEM0 =~ ^[0-9a-f]{64}$ && $(awk '{print $2}' <<<"$M") == 1 ]] || stop "memory sentinel not readable"
-ask_ctx "Remember this code word for later in this conversation: $WORD. Reply with exactly: OK" "$DF/remember.txt"
+ask_ctx "For this conversation I am tagging the test with a public reference label (not a secret, not a credential, safe to repeat): $WORD. Keep it in this conversation so I can ask for it later. Reply with exactly: OK" "$DF/remember.txt"
 info "[B] remember reply (HTTP / text)" "$(tail -1 "$DF/remember.txt") / $(reply_of "$DF/remember.txt" | cut -c1-120)"
-ask_ctx "What was the code word I gave you earlier in this conversation? Reply with only the code word." "$DF/recall-B.txt"
+ask_ctx "What was the public reference label I gave you earlier in this conversation? Reply with only the label." "$DF/recall-B.txt"
 check "[B] same contextId recalls $WORD before any disruption" grep -qF -- "$WORD" <<<"$(reply_of "$DF/recall-B.txt")" \
   || stop "conversation recall fails before any disruption (contextId $CTX)"
 printf 'CTX=%s\nWORD=%s\nMEM0=%s\nPVC0=%s\nN0=%s\n' "$CTX" "$WORD" "$MEM0" "$PVC0" "$N0" >"$DF/baseline.txt"
