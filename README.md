@@ -15,13 +15,17 @@ COMMENT review per commit on sample pull requests. The review survives a pod del
      We ran `qwen3.8:27b` on 2x RTX 3090. The cluster reaches it through the host relay `172.30.0.1:11435`.
    - OpenRouter: **NOT TESTED**. A commented config example is in `apps/llm-gateway/litellm-config.yaml`
      (uncomment it, add `OPENROUTER_API_KEY` to the `litellm-keys` Secret, restart LiteLLM).
-2. **GitHub inputs** (two roles):
-   - **Bot PAT for pr-bridge** (reads PRs, posts the review): fine-grained, your fork only, permissions
-     **Pull requests: Read and write**, **Contents: Read**, **Metadata: Read**. Passed as `--pat-file` to `bootstrap.sh`,
-     which encrypts it into `secrets/github-pat.sops.yaml`.
-   - **Your own git credentials, or a second PAT with Contents: Read and write**, for `open-sample-pr.sh`
-     (it creates a `sample/<timestamp>` branch, a file and a PR) and for pushing `secrets/` and `clusters/`.
-   - Limit: tonight one PAT (Contents RW) did both jobs. See [docs/decisions.md](docs/decisions.md).
+2. **GitHub inputs: three fine-grained PATs**, each limited to your fork, each in its own file (never on a command
+   line; scripts read the file at run time through a 0600 header file):
+
+   | Token | Permissions (by name) | Used by |
+   |---|---|---|
+   | **pr-bridge** (reads PRs, posts the COMMENT review) | Pull requests: Read and write; Contents: Read; Metadata: Read | `bootstrap.sh --pat-file` (encrypted into `secrets/github-pat.sops.yaml`, mounted only into pr-bridge); `tests/check-flux.sh` |
+   | **sample-PR** (opens and updates sample PRs) | Contents: Read and write; Pull requests: Read and write | `open-sample-pr.sh --pat-file`; `verify.sh` (`HR_PAT_FILE`) |
+   | **push** (pushes `secrets/`, `clusters/` and tags) | Contents: Read and write | `git push` (or your own git credentials) |
+
+   The pr-bridge token cannot push: a write probe with it returns 403. `scripts/secret-scan.sh` checks every push
+   for the values of all token files (`HR_PAT_FILES`).
 3. **A Linux host with Docker** (we used WSL2 on Windows, see below), `bash`, `curl`, `jq`, `python3`, about 30 GB free disk.
 
 ## The 20-minute path
@@ -32,15 +36,15 @@ Run everything from the repo root, as root in the Linux distro (bootstrap instal
 2. **Prefetch** (slow network: run this first, it is resumable and idempotent; re-run it until it is all PASS):
    `HR_CACHE=/path/to/cache bash scripts/prefetch.sh`. Every image, chart and tool comes from this cache;
    nothing is pulled from the internet at reconcile time.
-3. **Bootstrap**: `bash scripts/bootstrap.sh --repo you/hermes-reviewer --pat-file /path/to/bot-pat.txt`
+3. **Bootstrap**: `bash scripts/bootstrap.sh --repo you/hermes-reviewer --pat-file /path/to/pr-bridge-pat.txt`
    (options: `--gvisor-platform ptrace|systrap`, `--until cluster|flux`, `--only PHASE`).
    Phases: prereq, gvisor, network, cluster, relay, registry, build, images, secrets, flux, wait.
    Results in `out/bootstrap-results.txt`.
 4. **Commit and push** what bootstrap rewrote for your fork: `secrets/`, `.sops.yaml`, `clusters/`.
    Then wait for Flux (`flux get kustomizations`, all Ready, `entry` last).
-5. **Open a sample PR**: `bash scripts/open-sample-pr.sh --repo you/hermes-reviewer --pat-file /path/to/pat.txt`
+5. **Open a sample PR**: `bash scripts/open-sample-pr.sh --repo you/hermes-reviewer --pat-file /path/to/sample-pr-pat.txt`
    (prints `PR_NUMBER= HEAD_SHA= BRANCH= PR_URL=`; `--second-commit N` adds a commit to PR N).
-6. **Verify end to end**: `bash scripts/verify.sh` (opens its own sample PR, waits for ONE COMMENT review, then
+6. **Verify end to end**: `HR_PAT_FILE=/path/to/sample-pr-pat.txt bash scripts/verify.sh` (opens its own sample PR, waits for ONE COMMENT review, then
    pushes a second commit, deletes pod `hermes-review/hermes-r` mid-run and checks it resumes and still posts one
    review per commit). `--stage N --keep-pr N` re-runs one stage on an existing sample PR.
 7. **Network policies**: `bash scripts/check-network.sh` (default deny, each allowed path open, each other path blocked).

@@ -46,7 +46,8 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 - **Secrets: SOPS + age**; the age key goes into `flux-system/sops-age`, kustomize-controller decrypts.
 - **Entry: Envoy Gateway**, one port on 127.0.0.1. Got Ready on attempt 2 of its timebox.
 - **Cluster: kind + kindnet**, which enforces NetworkPolicy on gVisor pods.
-- **Bot identity: fine-grained PAT** on the fork. GitHub App is next.
+- **GitHub: three fine-grained PATs** on the fork: pr-bridge (Pull requests RW, Contents R, Metadata R; its write
+  probe returns 403), sample-PR (Contents RW, Pull requests RW), push (Contents RW). Only pr-bridge holds one in the cluster.
 - **Shipping: `bootstrap.sh`** on Linux/WSL with Docker; artifacts prefetched by the resumable `prefetch.sh`.
 
 ## Rejected
@@ -82,7 +83,7 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 - No WSL image release. No smee (polling only). No `render_diff`. Plain-Linux bootstrap untested.
 - OpenRouter path untested; small (non-27B) model untested. We ran `qwen3.8:27b` on Ollama.
 - kagent `SandboxAgent` not examined. Single node, local-path PVs.
-- Bot PAT broader than needed (Contents RW); tonight one PAT did both GitHub jobs.
+- Reviews post as the repo owner (the PATs belong to the owner's account), not as a separate bot identity.
 - age X25519 keys are not post-quantum. The sops-age key also sits in the last-applied annotation.
 - kagent `auth.mode: unsecure`; the UI route fronts the kagent API without auth (127.0.0.1 only).
 - Relay runs on runc; the kagent-made relay keeps an SA token. LiteLLM runs as root. The LiteLLM master key
@@ -97,7 +98,7 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 
 ## Next
 
-- Least-privilege PAT, then a GitHub App.
+- A bot account or a GitHub App, so reviews post under their own identity.
 - smee (or another) webhook front, polling kept as backstop.
 - kagent 1.x once Substrate exposes the gVisor platform; drop the relay.
 - LiteLLM virtual keys instead of the master key in Hermes.
