@@ -785,3 +785,73 @@ Small and working first. Commit after each green step; keep the history real.
 6. **Then — OpenRouter smoke test** (Q31, Boris enters the key).
 7. **Last — bonus `render_diff`**, only if everything above is green; design it then (A15); cut first.
 8. **Hand-in:** `cleanup-github.sh --close` for `spike05/*` (Q38), final walkthrough, tag.
+
+## 15. Limits and history (detail)
+
+Moved here from the decision record (22-23 Dec) so that [decisions.md](decisions.md) fits one page. Nothing was dropped.
+
+### 15.1 Did not work first time (full list)
+
+- gVisor systrap on WSL: out of memory. Fixed with platform ptrace.
+- kagent 1.0.2 / Substrate: `GoldenActorCrashed`. Fixed by moving to 0.10.7 + relay.
+- Slow image pulls: 10 failures in 7.5 h. Fixed with the resumable fetcher (`prefetch.sh`) and local loads.
+- Spike checks: wrong review-comments endpoint, `/v1/models` checked before routing, journal read too early.
+- Kind node stopped after a WSL VM restart. `bootstrap.sh` (and every script, via `hr_up`) now starts it.
+- Bootstrap `wait` counted `clusters/local/kustomization.yaml` as a Kustomization. Fixed.
+- pr-bridge retried `POST /reviews` and left 3 marker reviews; it now re-checks with GETs only. Python base
+  image not prefetched; `HEAD_PREFIX` empty. All fixed.
+- The smoke check passed on an empty reply. It now requires text from Hermes.
+- Envoy attempt 1: the HelmRelease asked for chart `gateway-helm:1.10.1`; the local registry has `v1.10.1`.
+  Fixed in attempt 2.
+- `check-entry.sh` hit a cold-start race (http 000). A bounded wait was added.
+- kagent-ui restarted ~4 times per node start: the chart's startupProbe allowed ~3 s (period 1, threshold 3),
+  less than a cold start. Fixed with `ui.startupProbe` period 2 s x 30 (60 s budget) in the HelmRelease values.
+- kagent-controller restarted ~3 times per node start: its first DB migration exits when
+  `kagent-postgresql.kagent.svc` does not resolve yet. Fixed with a Flux postRenderers init container
+  (`pg_isready`, bounded 90 x 2 s, non-root). Proof: 0 new restarts over 30 min; after a cold node start only the
+  node-stop restart, all pods Ready at t+71 s, check-entry 5/0.
+- Durability check, 3 check bugs (not product failures): bridge threads interleave JSON log lines, so the check
+  missed `task_sent` (now extracts each event object first); the model refused to store a "code word" (now a
+  "public reference label"); the first A2A reply right after `restart-hermes.sh` was empty (now one retry after 20 s).
+- The build itself stalled 09:51-14:46 on 21 Dec: chat-started turns lost device access. Moved to a schedule
+  that does one bounded step per run.
+
+### 15.2 Limits (full list)
+
+- No WSL image release. No smee (polling only). No `render_diff`. Plain-Linux bootstrap untested.
+- OpenRouter path untested; small (non-27B) model untested. We ran `qwen3.8:27b` on Ollama.
+- kagent `SandboxAgent` not examined. Single node, local-path PVs: rescheduling was proven as cordon + drain +
+  uncordon on that one node. A local-path PV is node-bound, so on several nodes the pod could only return to the
+  same node; production needs storage that can follow the pod.
+- The first A2A reply right after `restart-hermes.sh` can be empty ("no reply text from Hermes"); a second ask
+  20 s later answers. The durability check retries once.
+- Reviews post as the repo owner (the PATs belong to the owner's account), not as a separate bot identity.
+- age X25519 keys are not post-quantum. The sops-age key also sits in the last-applied annotation.
+- kagent `auth.mode: unsecure`; the UI route fronts the kagent API without auth (127.0.0.1 only). 0.10.7 offers
+  only `trusted-proxy`, which needs oauth2-proxy and an OIDC provider.
+- Relay runs on runc.
+- Hermes holds the LiteLLM master key: LiteLLM runs stateless (no DB), so virtual keys are not available. Only
+  Hermes can reach :4000 (NetworkPolicy, proven by check-network allow + deny) and there is one model route.
+- pr-bridge `task_sent` log line is unreliable (journal + review are the proof). SIGKILL leaves a `/dev/shm`
+  header file.
+- Node-restart fail-open test was cut. Controller egress to 172.30.0.0/16:6443 is broad: the kind control-plane IP
+  (172.30.0.2 today) is not guaranteed to stay the same after a rebuild, so it was not narrowed to /32.
+- kagent-controller keeps the chart's cluster-wide ClusterRoles (0.10.7 chart; a namespaced mode was not examined).
+- pr-bridge `/publish` does not apply the skip rule (`no-check`, draft): the agent could publish on a skipped PR.
+  The bridge never sends a task for one.
+- Agent card path is `agent-card.json` (A2A 0.3).
+- `teardown.sh` was run only with `--dry-run`.
+
+### 15.3 Next (full list)
+
+- A bot account or a GitHub App, so reviews post under their own identity.
+- smee (or another) webhook front, polling kept as backstop.
+- kagent 1.x once Substrate exposes the gVisor platform; drop the relay. Other routes: a non-WSL Linux node
+  (systrap works), a supported custom SandboxConfig with a ptrace runsc asset, or the microvm class (WSL has KVM).
+  Keep the UI startupProbe fix (1.1.0 still ships the 3 s probe); the controller DB wait comes upstream (#3805).
+- LiteLLM with its own Postgres and a per-client virtual key with a budget, instead of the master key in Hermes.
+- One shared skip rule in pr-bridge `/publish`. Controller egress to the API server /32, with a check that the
+  `kubernetes` EndpointSlice IP equals the policy IP. kagent `trusted-proxy` auth with oauth2-proxy + OIDC.
+- Network storage instead of local-path PVs.
+- Calico or Cilium only if the restart fail-open reproduces.
+- Post-quantum age keys; server-side apply for `flux-system/sops-age`.

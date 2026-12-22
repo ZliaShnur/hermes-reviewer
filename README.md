@@ -48,6 +48,8 @@ Run everything from the repo root, as root in the Linux distro (bootstrap instal
 6. **Verify end to end**: `HR_PAT_FILE=/path/to/sample-pr-pat.txt bash scripts/verify.sh` (opens its own sample PR, waits for ONE COMMENT review, then
    pushes a second commit, deletes pod `hermes-review/hermes-r` mid-run and checks it resumes and still posts one
    review per commit). `--stage N --keep-pr N` re-runs one stage on an existing sample PR.
+   `--stage 7` checks the `no-check` opt-out (`scripts/label-pr.sh` creates, adds and removes the label);
+   `--stage 8` runs `scripts/check-durability.sh` (pod delete mid-run, Git rollout, cordon + drain; ~20 min, writes to GitHub).
 7. **Network policies**: `bash scripts/check-network.sh` (default deny, each allowed path open, each other path blocked).
 8. **Entry point**: `bash scripts/check-entry.sh` (one entry on 127.0.0.1 only, nothing routes to Hermes,
    pr-bridge or LiteLLM, not reachable on the LAN address).
@@ -107,7 +109,7 @@ docs/            design.md, decisions.md, walkthrough.md
 images/          relay and pr-bridge image sources (python:3.13-alpine)
 infrastructure/  crds, controllers (agent-sandbox, kagent, Envoy Gateway), policies, entry
 scripts/         prefetch, bootstrap, open-sample-pr, verify, check-network, check-entry, restart-hermes, teardown,
-                 secret-scan; lib/ (common.sh, gh.sh, incluster.sh, fetch-oci.py)
+                 secret-scan, label-pr, check-durability, cleanup-github; lib/ (common.sh, gh.sh, incluster.sh, fetch-oci.py)
 secrets/         SOPS-encrypted Secrets (*.sops.yaml)
 tests/           build checks (check-*.sh)
 versions.md      every pinned version and digest
