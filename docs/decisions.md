@@ -33,6 +33,10 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 - **kagent 0.10.7, not 1.0.2.** 1.0.2 (Substrate) never got an Agent Ready on WSL (`GoldenActorCrashed`,
   gVisor systrap out of memory). 0.10.7: Agent Ready in 16 s. Move to 1.x when Substrate exposes a gVisor
   platform setting; the relay then goes, Hermes is unchanged.
+- **Stay on 0.10.7 after re-testing v1.1.0 (22 Dec, 1-hour timebox, A2A 1.0 evaluated early).** v1.1.0's bundled
+  gVisor (20261207.3) fails with systrap on the WSL kernel ("creating process: out of memory"); ptrace works, but
+  neither SandboxConfig nor atelet has a platform or runsc-flag setting. The one fix (a repacked runsc asset forcing
+  ptrace) did not fit the hour, so no v1.1.0 agent answered a v1 `SendMessage`. We keep A2A 0.3 paths and the relay.
 - **Relay pod.** No kagent version can point a BYO Agent at an existing Service. Running Hermes as the BYO
   Deployment would lose agent-sandbox, gVisor and the PVC. The relay also translates A2A 0.3 to 1.0.
 - **Hermes owns the workflow** through the `pr-review` plugin (collect, review, publish, journal on the PVC).
@@ -75,6 +79,12 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 - Envoy attempt 1: the HelmRelease asked for chart `gateway-helm:1.10.1`; the local registry has `v1.10.1`.
   Fixed in attempt 2.
 - `check-entry.sh` hit a cold-start race (http 000). A bounded wait was added.
+- kagent-ui restarted ~4 times per node start: the chart's startupProbe allowed ~3 s (period 1, threshold 3),
+  less than a cold start. Fixed with `ui.startupProbe` period 2 s x 30 (60 s budget) in the HelmRelease values.
+- kagent-controller restarted ~3 times per node start: its first DB migration exits when
+  `kagent-postgresql.kagent.svc` does not resolve yet. Fixed with a Flux postRenderers init container
+  (`pg_isready`, bounded 90 x 2 s, non-root). Proof: 0 new restarts over 30 min; after a cold node start only the
+  node-stop restart, all pods Ready at t+71 s, check-entry 5/0.
 - The build itself stalled 09:51-14:46 on 21 Dec: chat-started turns lost device access. Moved to a schedule
   that does one bounded step per run.
 
@@ -91,16 +101,17 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
   Hermes can reach :4000 (NetworkPolicy, proven by check-network allow + deny) and there is one model route.
 - pr-bridge `task_sent` log line is unreliable (journal + review are the proof). SIGKILL leaves a `/dev/shm`
   header file.
-- Node-restart fail-open test was cut. Controller egress to 172.30.0.0/16:6443 is broad. kagent controller and
-  UI pods restart often (pre-existing).
-- The stopped-node cold start of the entry was not truly exercised. Agent card path is `agent-card.json` (A2A 0.3).
+- Node-restart fail-open test was cut. Controller egress to 172.30.0.0/16:6443 is broad.
+- Agent card path is `agent-card.json` (A2A 0.3).
 - `teardown.sh` was run only with `--dry-run`.
 
 ## Next
 
 - A bot account or a GitHub App, so reviews post under their own identity.
 - smee (or another) webhook front, polling kept as backstop.
-- kagent 1.x once Substrate exposes the gVisor platform; drop the relay.
+- kagent 1.x once Substrate exposes the gVisor platform; drop the relay. Other routes: a non-WSL Linux node
+  (systrap works), a supported custom SandboxConfig with a ptrace runsc asset, or the microvm class (WSL has KVM).
+  Keep the UI startupProbe fix (1.1.0 still ships the 3 s probe); the controller DB wait comes upstream (#3805).
 - LiteLLM with its own Postgres and a per-client virtual key with a budget, instead of the master key in Hermes.
 - Network storage instead of local-path PVs.
 - Calico or Cilium only if the restart fail-open reproduces.
