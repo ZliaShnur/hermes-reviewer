@@ -404,7 +404,9 @@ phase_wait() {
 
 for p in "${RUN[@]}"; do "phase_$p"; done
 if [[ " ${RUN[*]} " == *" images "* ]]; then
+  HR_PROBE_REQUIRED=1   # phase images loaded the probe image: the pod lookup must run now
   check "hr_up: API, CoreDNS and kubernetes.default lookup from a probe pod within 180s" hr_up
+  HR_PROBE_REQUIRED=0
 fi
 summary
 [[ "$(_fails)" == 0 ]]

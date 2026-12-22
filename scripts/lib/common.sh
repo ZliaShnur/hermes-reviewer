@@ -69,6 +69,7 @@ end_stage() {
 # (DNS/Service lag after a WSL restart). Returns 1 on timeout or when the node container does not exist.
 # The lookup runs in a short-lived probe pod on an image bootstrap already loaded onto the node
 # (images.lock row postgres:18.6-alpine3.23: musl getent + busybox nslookup), imagePullPolicy Never, deleted afterwards.
+# If that image is not on the node yet (fresh bootstrap before phase images), the lookup is skipped (see below).
 HR_PROBE_IMAGE="${HR_PROBE_IMAGE:-docker.io/library/postgres:18.6-alpine3.23}"
 HR_PROBE_POD="${HR_PROBE_POD:-hr-dns-probe}"
 _hr_kc() { timeout 15 kubectl --context "$HR_CONTEXT" "$@"; }
@@ -102,6 +103,14 @@ hr_up() {
   timeout 30 systemctl start hermes-ollama-relay >/dev/null 2>&1 || true
   if ! wait_for 180 5 _hr_ready; then info "hr_up" "API/CoreDNS not ready after $((SECONDS - t0))s"; return 1; fi
   left=$(( 180 - (SECONDS - t0) )); (( left < 5 )) && left=5
+  # Fresh bootstrap: phase build runs hr_up before phase images has loaded the probe image onto the node, so a
+  # pod with imagePullPolicy Never could never start (G1 run 1). Then skip the pod lookup with an INFO line;
+  # HR_PROBE_REQUIRED=1 (bootstrap's final check, after phase images) makes a missing probe image a failure.
+  if ! timeout 15 docker exec "$HR_NODE" crictl inspecti "$HR_PROBE_IMAGE" >/dev/null 2>&1; then
+    if [[ ${HR_PROBE_REQUIRED:-0} == 1 ]]; then info "hr_up" "probe image $HR_PROBE_IMAGE not on node $HR_NODE"; return 1; fi
+    info "hr_up" "API + CoreDNS ready after $((SECONDS - t0))s; probe image $HR_PROBE_IMAGE not on the node yet (fresh bootstrap, before phase images): pod DNS lookup skipped"
+    return 0
+  fi
   if wait_for "$left" 5 _hr_probe; then
     info "hr_up" "cluster ready after $((SECONDS - t0))s (kubernetes.default resolved from pod $HR_PROBE_POD on $HR_PROBE_IMAGE)"
     return 0
