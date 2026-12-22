@@ -86,14 +86,14 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 - Reviews post as the repo owner (the PATs belong to the owner's account), not as a separate bot identity.
 - age X25519 keys are not post-quantum. The sops-age key also sits in the last-applied annotation.
 - kagent `auth.mode: unsecure`; the UI route fronts the kagent API without auth (127.0.0.1 only).
-- Relay runs on runc; the kagent-made relay keeps an SA token. LiteLLM runs as root. The LiteLLM master key
-  is held by Hermes. Hermes container hardening beyond variant B is pending a gVisor test.
+- Relay runs on runc; the kagent-made relay keeps an SA token.
+- Hermes holds the LiteLLM master key: LiteLLM runs stateless (no DB), so virtual keys are not available. Only
+  Hermes can reach :4000 (NetworkPolicy, proven by check-network allow + deny) and there is one model route.
 - pr-bridge `task_sent` log line is unreliable (journal + review are the proof). SIGKILL leaves a `/dev/shm`
   header file.
 - Node-restart fail-open test was cut. Controller egress to 172.30.0.0/16:6443 is broad. kagent controller and
   UI pods restart often (pre-existing).
-- Entry policy admits the whole `envoy-gateway-system` namespace. The stopped-node cold start of the entry was
-  not truly exercised. Agent card path is `agent-card.json` (A2A 0.3).
+- The stopped-node cold start of the entry was not truly exercised. Agent card path is `agent-card.json` (A2A 0.3).
 - `teardown.sh` was run only with `--dry-run`.
 
 ## Next
@@ -101,7 +101,7 @@ As built (design section 5.1, adjusted: no smee, Envoy Gateway entry as deployed
 - A bot account or a GitHub App, so reviews post under their own identity.
 - smee (or another) webhook front, polling kept as backstop.
 - kagent 1.x once Substrate exposes the gVisor platform; drop the relay.
-- LiteLLM virtual keys instead of the master key in Hermes.
+- LiteLLM with its own Postgres and a per-client virtual key with a budget, instead of the master key in Hermes.
 - Network storage instead of local-path PVs.
 - Calico or Cilium only if the restart fail-open reproduces.
 - Post-quantum age keys; server-side apply for `flux-system/sops-age`.
