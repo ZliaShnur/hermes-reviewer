@@ -10,6 +10,16 @@ controller:
   a2aClientTimeout: "10m"      # default: none; a cold Hermes turn took 151-183 s in spike 03/04
 ui:
   replicas: 1
+  # G9: the chart default startupProbe (delay 1 s, period 1 s, threshold 3 = ~3 s) is shorter than a cold node
+  # start -> kubelet killed the UI (+4 restarts per node start). 2 s x 30 = 60 s budget; warm start is ~2 s.
+  startupProbe:
+    httpGet:
+      path: /health
+      port: http
+    initialDelaySeconds: 1
+    periodSeconds: 2
+    timeoutSeconds: 2
+    failureThreshold: 30
 database:
   postgres:
     bundled:

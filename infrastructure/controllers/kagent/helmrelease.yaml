@@ -21,6 +21,37 @@ spec:
     crds: Skip
   upgrade:
     crds: Skip
+  # G9: the 0.10.7 controller exits 1 when its first DB migration runs before kagent-postgresql.kagent.svc
+  # resolves (no retry; fixed upstream only in 1.1, #3805). The chart has no initContainers value, so a
+  # bounded wait (pg_isready, no password, max 90 x 2 s) is added as an init container by a post-renderer.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Deployment
+              name: kagent-controller
+            patch: |
+              - op: add
+                path: /spec/template/spec/initContainers
+                value:
+                  - name: wait-for-postgresql
+                    image: docker.io/library/postgres:18.6-alpine3.23
+                    imagePullPolicy: IfNotPresent
+                    command:
+                      - sh
+                      - -c
+                      - 'i=0; until pg_isready -h kagent-postgresql.kagent.svc -p 5432 -t 2; do i=$((i+1)); if [ "$i" -ge 90 ]; then echo "kagent-postgresql not ready after 90 tries"; exit 1; fi; sleep 2; done'
+                    securityContext:
+                      runAsNonRoot: true
+                      runAsUser: 70
+                      runAsGroup: 70
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                        drop: ["ALL"]
+                    resources:
+                      requests: {cpu: 10m, memory: 16Mi}
+                      limits: {cpu: 100m, memory: 64Mi}
   valuesFrom:
     - kind: ConfigMap
       name: kagent-values
