@@ -29,7 +29,11 @@ COMMENT review per commit on every open pull request
    for the values of all token files (`HR_PAT_FILES`).
 3. **A Linux host with Docker** (we used WSL2 on Windows, see below), `bash`, `curl`, `jq`, `python3`, about 30 GB free disk.
 
-## The 20-minute path
+## The README path (measured: about 21 minutes)
+
+Measured on 23 Dec 2026 from a real `teardown.sh` and a fresh clone (WSL2, warm prefetch cache): teardown to a working
+cluster with all Flux Kustomizations Ready = 386 s (about 6.5 min); steps 1-10 including the full `verify.sh` (764 s)
+= 1231 s (20.5 min). A cold prefetch adds your download time.
 
 Run everything from the repo root, as root in the Linux distro (bootstrap installs gVisor and a systemd unit).
 
