@@ -2,7 +2,7 @@
 # ${LITELLM_API_KEY} is expanded by Hermes from the process env (managed scope expands against the process env only,
 # hermes_cli/managed_scope.py apply_managed_overlay); the value comes from Secret hermes-review-tokens.
 # Flux must not substitute it: Kustomization app-hermes has no postBuild (tests/check-apps.sh checks the live ConfigMap).
-# config-rev: dur-20261223071419   (scripts/check-durability.sh D2 sets it; visible in the mounted file)
+# config-rev: dur-20261223090111   (scripts/check-durability.sh D2 sets it; visible in the mounted file)
 model:
   provider: custom
   base_url: http://litellm.llm-gateway.svc.cluster.local:4000/v1
