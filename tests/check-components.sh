@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# T6 component check: the pr-review plugin, pr-bridge and the A2A relay compile and pass their offline self-tests
+# Component check: the pr-review plugin, pr-bridge and the A2A relay compile and pass their offline self-tests
 # (python3 in WSL, fake tokens generated inside the self-tests), the root REVIEW_GUIDE.md is the plugin's guide,
 # and `scripts/bootstrap.sh --only build` builds both images offline, tags them localhost/<x>:<src12> and loads
 # them into the kind node; the images run as uid 65532 with a read-only root.

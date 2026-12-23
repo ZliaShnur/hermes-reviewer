@@ -1,4 +1,4 @@
-# Deny all ingress and egress for every pod in the four app namespaces (ported from spike 01 np-deny.yaml).
+# Deny all ingress and egress for every pod in the four app namespaces.
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

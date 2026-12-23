@@ -1,4 +1,4 @@
-# Shared helpers for hermes-reviewer scripts and tests (ported from the spike 05 lib.sh).
+# Shared helpers for hermes-reviewer scripts and tests.
 # Usage (first lines of every script):
 #   HR_NAME=check-cluster; source "$(dirname "${BASH_SOURCE[0]}")/../scripts/lib/common.sh"
 # Results: out/<HR_NAME>-results.txt (PASS/FAIL/INFO/STOP lines, fresh per run); details: out/<HR_NAME>-details.log.
@@ -104,7 +104,7 @@ hr_up() {
   if ! wait_for 180 5 _hr_ready; then info "hr_up" "API/CoreDNS not ready after $((SECONDS - t0))s"; return 1; fi
   left=$(( 180 - (SECONDS - t0) )); (( left < 5 )) && left=5
   # Fresh bootstrap: phase build runs hr_up before phase images has loaded the probe image onto the node, so a
-  # pod with imagePullPolicy Never could never start (G1 run 1). Then skip the pod lookup with an INFO line;
+  # pod with imagePullPolicy Never could never start. Then skip the pod lookup with an INFO line;
   # HR_PROBE_REQUIRED=1 (bootstrap's final check, after phase images) makes a missing probe image a failure.
   if ! timeout 15 docker exec "$HR_NODE" crictl inspecti "$HR_PROBE_IMAGE" >/dev/null 2>&1; then
     if [[ ${HR_PROBE_REQUIRED:-0} == 1 ]]; then info "hr_up" "probe image $HR_PROBE_IMAGE not on node $HR_NODE"; return 1; fi

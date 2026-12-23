@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # verify.sh [--stage N] [--keep-pr N] [--repo OWNER/NAME] [--pat-file PATH]
-# End-to-end check of the review workflow on the running cluster (ported from spikes/05-workflow/run.sh stages 0, 5, 7, 8):
-#   [0] prerequisites: hr_up, Flux Kustomizations Ready, pr-bridge config, GitHub read access, and the spike PRs #1-#3:
-#       closed, not merged, no spike05/* branch left (Cleanup), marker review counts == baseline
-#       (out/facts/spike-pr-markers.txt, written once when absent)
+# End-to-end check of the review workflow on the running cluster:
+#   [0] prerequisites: hr_up, Flux Kustomizations Ready, workloads Ready, pr-bridge config, GitHub read access,
+#       open PRs labelled no-check have no review
 #   [1] open a sample PR (scripts/open-sample-pr.sh: branch sample/<UTC ts>)
 #   [2] the bridge picks it up, Hermes collects -> reviews -> publishes ONE COMMENT review (25 min max)
 #   [3] /collect returns the numbered diff          [4] smoke A2A call through kagent
 #   [5] second commit, delete pod hermes-review/hermes-r mid-run, resume from the journal, one review per commit
-#   [6] list_runs through kagent, journal on the PVC, spike PRs still closed + counts unchanged, no token in logs
-#   [7] opt-out (G8): an e2e/ PR labelled no-check while bridge polling is paused gets NO review over 3 polls;
+#   [6] list_runs through kagent, journal on the PVC, no-check PRs still unreviewed, no token in logs
+#   [7] opt-out: an e2e/ PR labelled no-check while bridge polling is paused gets NO review over 3 polls;
 #       label removed -> exactly ONE review for its head. [0] and [6] also check: open no-check PRs have no review.
-#   [8] durability (G4/G5/G6, scripts/check-durability.sh, ~60 min, only with --stage 8): pod delete mid-run, rollout
+#   [8] durability (scripts/check-durability.sh, up to ~60 min, only with --stage 8): pod delete mid-run, rollout
 #       from Git, reschedule (cordon + drain + uncordon), state block after each, unattended e2e/ PR timeline.
 # No option: [0]..[7] on a new sample PR. --stage N: [0] plus stage N; stages 2, 3, 5, 6 need --keep-pr N (a sample/ PR).
 # Results: out/verify-results.txt (PASS/FAIL/INFO/STOP + SUMMARY), details out/verify-details.log, facts out/facts/.
@@ -48,7 +47,7 @@ HR_NAME=verify
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 # shellcheck source=lib/incluster.sh
 source "$HR_ROOT/scripts/lib/incluster.sh"
-GH_PAT_FILE="${PAT_ARG:-${HR_PAT_FILE:-/mnt/c/Dev/Hermes/secrets/github-pat-sample-pr.txt}}"   # G3: sample-PR token
+GH_PAT_FILE="${PAT_ARG:-${HR_PAT_FILE:-}}"   # the sample-PR token (README "What you supply")
 GH_REPO=""
 GH_READONLY=1
 # shellcheck source=lib/gh.sh
@@ -61,7 +60,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 cd "$HR_ROOT" || exit 2
 FACTS="$OUT_DIR/facts"; VF="$FACTS/verify"; mkdir -p "$VF"
-MARK_BASE="$FACTS/spike-pr-markers.txt"; PR_FACTS="$FACTS/verify-pr.txt"
+PR_FACTS="$FACTS/verify-pr.txt"
 FS=flux-system; HNS=hermes-review; HPOD=hermes-r; BNS=review; KNS=kagent; AGENT=hermes-review
 APPS=(app-llm-gateway app-hermes app-kagent-agents app-review)
 echo "# verify $(date -Is) stage=${ONLY:-all} keep_pr=${KEEP_PR:-none}" >>"$DETAILS"
@@ -72,7 +71,7 @@ k() { timeout "${KT:-30}" kubectl --context "$HR_CONTEXT" "$@" </dev/null; }
 code_of() { tail -1 "$1" | awk '{print $2}'; }
 body_of() { sed '$d' "$1"; }
 cap() { local w="$1" left=$(( HARD_S - 300 - SECONDS )); (( left < 30 )) && left=30; echo $(( w < left ? w : left )); }
-left_of() { local r=$(( $1 - (SECONDS - $2) )); (( r < 30 )) && r=30; cap "$r"; }   # left_of TOTAL_S T0
+left_of() { local r=$(( $1 - (SECONDS - $2) )); (( r < 30 )) && r=30; cap "$r"; }   # left_of TOTAL_S START_SECONDS
 save_pr_facts() { printf 'PR=%s\nSHA1=%s\nSHA2=%s\n' "$PR" "$SHA1" "$SHA2" >"$PR_FACTS"; }
 
 # bridge log: only these fields are kept on disk (no reply/error text)
@@ -105,37 +104,9 @@ journal_exists() { local s; s="$(jstatus "$1")"; echo "journal ${1:0:12}: ${s:-n
 reviews_json() { gh_api GET "/repos/$GH_REPO/pulls/$PR/reviews?per_page=100" && cp -f "$GH_OUT" "$VF/reviews.json"; }
 marker_n() { jq --arg m "<!-- hermes-review commit:$1 -->" '[.[] | select((.body // "") | contains($m))] | length' "$VF/reviews.json" 2>/dev/null || echo 0; }
 has_review_for() { reviews_json || { echo "GitHub reviews: HTTP $GH_CODE"; return 1; }; local n; n="$(marker_n "$1")"; echo "marker reviews for ${1:0:12}: $n"; (( n >= 1 )); }
-spike_markers() { # -> "pr<N> reviews_total=X marker_reviews=Y" for PRs 1-3; 1 when a GET fails
-  local n rc=0
-  for n in 1 2 3; do
-    if gh_api GET "/repos/$GH_REPO/pulls/$n/reviews?per_page=100"; then
-      echo "pr$n reviews_total=$(jq length "$GH_OUT") marker_reviews=$(jq '[.[] | select((.body // "") | contains("<!-- hermes-review commit:"))] | length' "$GH_OUT")"
-    else
-      echo "pr$n reviews_http $GH_CODE"; rc=1
-    fi
-  done
-  return $rc
-}
-spike_closed_ok() { # PRs #1-#3 closed + not merged, no spike05/* ref left (scripts/cleanup-github.sh), marker counts == baseline
-  local n st mg rc=0
-  for n in 1 2 3; do
-    if gh_api GET "/repos/$GH_REPO/pulls/$n"; then
-      st="$(jq -r .state "$GH_OUT")"; mg="$(jq -r .merged "$GH_OUT")"; echo "pr$n state=$st merged=$mg"
-      [[ $st == closed && $mg == false ]] || rc=1
-    else echo "pr$n http $GH_CODE"; rc=1; fi
-  done
-  if gh_api GET "/repos/$GH_REPO/git/matching-refs/heads/spike05/"; then
-    echo "spike05 refs: $(jq length "$GH_OUT")"; [[ "$(jq length "$GH_OUT")" == 0 ]] || rc=1
-  else echo "matching-refs http $GH_CODE"; rc=1; fi
-  spike_markers >"$FACTS/spike-pr-markers-now.txt" || rc=1
-  local a b; a="$(grep "^pr[123] " "$MARK_BASE" 2>/dev/null)"; b="$(grep "^pr[123] " "$FACTS/spike-pr-markers-now.txt")"
-  echo "baseline: $(tr '\n' ' ' <<<"$a")/ now: $(tr '\n' ' ' <<<"$b")"
-  [[ $(grep -c "reviews_total=" <<<"$a") == 3 && $a == "$b" ]] || rc=1
-  return $rc
-}
 open_sample() { timeout 300 bash "$HR_ROOT/scripts/open-sample-pr.sh" --repo "$GH_REPO" --pat-file "$GH_PAT_FILE" "$@" </dev/null; }
 label_pr() { timeout 200 bash "$HR_ROOT/scripts/label-pr.sh" --repo "$GH_REPO" --pat-file "$GH_PAT_FILE" "$@" </dev/null; }
-nocheck_untouched() { # G8: every open PR labelled no-check has NO marker review for its current head
+nocheck_untouched() { # every open PR labelled no-check has NO marker review for its current head
   local rows n sha m c=0 rc=0
   gh_api GET "/repos/$GH_REPO/pulls?state=open&per_page=100" || { echo "pulls http $GH_CODE"; return 1; }
   rows="$(jq -r '.[] | select([.labels[]?.name | ascii_downcase] | index("no-check")) | "\(.number) \(.head.sha)"' "$GH_OUT")"
@@ -198,7 +169,7 @@ logs_token_free() {
 }
 
 # ================================================================ [0] prerequisites
-stage 0 "Prerequisites: hr_up, Flux Kustomizations, pr-bridge config, GitHub read access, spike PRs #1-#3 closed"
+stage 0 "Prerequisites: hr_up, Flux Kustomizations, pr-bridge config, GitHub read access, no-check PRs unreviewed"
 check "[0] hr_up: cluster reachable (API, CoreDNS, DNS from a pod)" hr_up || stop "cluster hermes is not up (scripts/bootstrap.sh)"
 for t in kubectl jq curl base64 timeout; do check "[0] tool $t present" command -v "$t"; done
 ks_ok() {
@@ -236,17 +207,6 @@ GH_MSG="$(gh_inputs_ok)" || stop "GitHub input: $GH_MSG"
 gh_setup || stop "could not create the token header file in $GH_TMP_DIR"
 repo_ok() { gh_api GET "/repos/$GH_REPO" || { echo "HTTP $GH_CODE"; return 1; }; jq -c '{default_branch, private, permissions}' "$GH_OUT"; }
 check "[0] GitHub read access: GET /repos/$GH_REPO -> 200" repo_ok || stop "GitHub read failed"
-spike_markers >"$FACTS/spike-pr-markers-now.txt"
-check "[0] spike PR #1-#3 marker counts read" test "$(grep -c '^pr[123] reviews_total=' "$FACTS/spike-pr-markers-now.txt")" = 3 \
-  || stop "could not read the reviews of PRs #1-#3"
-if [[ ! -s $MARK_BASE ]]; then
-  { echo "# spike PR #1-#3 marker counts, recorded by verify.sh [0] $(date -u +%FT%TZ)"; cat "$FACTS/spike-pr-markers-now.txt"; } >"$MARK_BASE"
-  info "[0] spike PR #1-#3 marker counts recorded to out/facts/spike-pr-markers.txt" "$(grep '^pr' "$MARK_BASE" | tr '\n' ' ')"
-else
-  info "[0] spike PR #1-#3 baseline kept ($(head -1 "$MARK_BASE" | awk '{print $NF}'))" \
-    "baseline: $(grep '^pr' "$MARK_BASE" | tr '\n' ' ')/ now: $(tr '\n' ' ' <"$FACTS/spike-pr-markers-now.txt")"
-fi
-check "[0] spike PRs #1-#3 closed, not merged, no spike05/* branch, marker review counts == baseline" spike_closed_ok
 check "[0] open PRs labelled no-check have no review for their head" nocheck_untouched
 bridge_call GET /status >"$VF/bridge-status-0.txt" 2>&1
 info "[0] bridge polling (stage 7 pauses it and restores it on exit; a SIGKILL would leave it paused)" \
@@ -256,7 +216,6 @@ if gh_api GET "/repos/$GH_REPO/pulls?state=open&per_page=100"; then
 fi
 if [[ -n $KEEP_PR ]]; then
   keep_ok() {
-    (( KEEP_PR > 3 )) || { echo "PR $KEEP_PR is a spike PR"; return 1; }
     gh_api GET "/repos/$GH_REPO/pulls/$KEEP_PR" || { echo "HTTP $GH_CODE"; return 1; }
     jq -e --arg r "$GH_REPO" '(.head.ref | startswith("sample/")) and .head.repo.full_name == $r and .state == "open" and .merged == false' "$GH_OUT"
   }
@@ -306,7 +265,7 @@ check "[2] exactly ONE review with marker for ${SHA1:0:12}" test "$(marker_n "$S
 RID1="$(jq -r --arg m "<!-- hermes-review commit:$SHA1 -->" '[.[] | select((.body // "") | contains($m))][0].id // empty' "$VF/reviews.json" 2>/dev/null)"
 check "[2] the review is a COMMENT on commit ${SHA1:0:12}" jq -e --arg m "<!-- hermes-review commit:$SHA1 -->" --arg s "$SHA1" \
   '[.[] | select((.body // "") | contains($m))][0] | .state == "COMMENTED" and .commit_id == $s' "$VF/reviews.json"
-# /reviews/{id}/comments has the legacy schema (position only); /pulls/{n}/comments carries line + side (spike lesson)
+# /reviews/{id}/comments has the legacy schema (position only); /pulls/{n}/comments carries line + side (learned the hard way)
 if [[ $RID1 =~ ^[0-9]+$ ]] && gh_api GET "/repos/$GH_REPO/pulls/$PR/comments?per_page=100"; then
   jq --argjson r "$RID1" '[.[] | select(.pull_request_review_id == $r)]' "$GH_OUT" >"$VF/review-1-comments.json"
 else echo '[]' >"$VF/review-1-comments.json"; fi
@@ -374,12 +333,12 @@ info "[5] open-sample-pr.sh --second-commit" "$(tr '\n' ' ' <"$VF/sample-pr-2.tx
 [[ $SHA2 =~ ^[0-9a-f]{40}$ && $SHA2 != "$SHA1" ]] && grep -q '^BRANCH=sample/' "$VF/sample-pr-2.txt"
 verdict "[5] second commit on the sample/ branch (${SHA2:0:12})" $? || stop "could not add the second commit (out/facts/verify/sample-pr-2.err)"
 save_pr_facts
-T5=$SECONDS
+TS5=$SECONDS
 check "[5] pr-bridge sent the task for ${SHA2:0:12}" wait_for "$(cap 300)" 5 task_sent_for "$SHA2"
 mid_run() { local s; s="$(jstatus "$SHA2")"; echo "journal ${SHA2:0:12}: ${s:-none}"; [[ $s == collected || $s == reviewed || $s == published || $s == failed ]]; }
 wait_for "$(cap 900)" 3 mid_run
 AT="$(jstatus "$SHA2")"
-info "[5] journal status when the pod is deleted" "${AT:-none} (after $((SECONDS - T5)) s)"
+info "[5] journal status when the pod is deleted" "${AT:-none} (after $((SECONDS - TS5)) s)"
 verdict "[5] window hit (collected|reviewed)" "$([[ $AT == collected || $AT == reviewed ]] && echo 0 || echo 1)"
 UID0="$(pod_uid)"; PVC0="$(pvc_uid)"
 info "[5] before delete: pod uid / PVC uid" "${UID0:-none} / ${PVC0:-none}"
@@ -390,7 +349,7 @@ new_pod_ok() { local u p; u="$(pod_uid)"; p="$(pvc_uid)"; echo "pod uid ${u:-non
 check "[5] new pod Ready, same PVC UID" wait_for "$(cap 300)" 3 new_pod_ok
 wait_for "$(cap 300)" 3 health_ok; info "[5] Hermes /health 200 again after (s)" "$((SECONDS - TD)) (rc $?)"
 wait_for "$(left_of 1500 "$TD")" 20 has_review_for "$SHA2"
-info "[5] seconds: delete -> review for ${SHA2:0:12} / second commit -> review" "$((SECONDS - TD)) / $((SECONDS - T5))"
+info "[5] seconds: delete -> review for ${SHA2:0:12} / second commit -> review" "$((SECONDS - TD)) / $((SECONDS - TS5))"
 reviews_json; jsave "$SHA2"; blogs
 check "[5] exactly ONE review for commit 2 (${SHA2:0:12})" test "$(marker_n "$SHA2")" = 1
 check "[5] still ONE for commit 1 (${SHA1:0:12})" test "$(marker_n "$SHA1")" = 1
@@ -403,7 +362,7 @@ end_stage ;;
 # ================================================================ [6] list_runs
 6)
 need_pr 6
-stage 6 "list_runs through kagent, journal on the PVC, spike PRs unchanged, logs token-free"
+stage 6 "list_runs through kagent, journal on the PVC, no-check PRs unreviewed, logs token-free"
 t0=$SECONDS
 kagent_rpc 900 "List the earlier PR review runs: call pr_review_list_runs and reply with one line per run: pr, the first 12 characters of commit_id, status." "$VF/list-runs.txt"
 R_LIST="$(reply_of "$VF/list-runs.txt")"
@@ -413,12 +372,10 @@ check "[6] list_runs reply through kagent lists both commits" bash -c '[[ $2 =~ 
 IC_T=40 hermes_py "$_JLS_PY" </dev/null >"$VF/journal-ls.txt" 2>&1
 check "[6] journal on the PVC holds both runs" bash -c '[[ -n $2 && -n $3 ]] && grep -q "__pr${4}__$2.json" "$1" && grep -q "__pr${4}__$3.json" "$1"' \
   _ "$VF/journal-ls.txt" "$SHA1" "$SHA2" "$PR"
-spike_markers >"$FACTS/spike-pr-markers-now.txt"
-check "[6] spike PRs #1-#3 still closed, not merged, no spike05/*, marker review counts unchanged" spike_closed_ok
 check "[6] open PRs labelled no-check still have no review for their head" nocheck_untouched
 check "[6] bridge and relay logs carry no token" logs_token_free
 end_stage ;;
-# ================================================================ [7] no-check opt-out (G8)
+# ================================================================ [7] no-check opt-out
 7)
 [[ -z $ONLY ]] && (( SECONDS > 2700 )) && stop "budget: ${SECONDS}s used before stage 7 (soft limit 2700 s); rerun with --stage 7"
 stage 7 "Opt-out: an e2e/ PR labelled no-check gets no review over 3 polls; label removed -> exactly ONE review for its head"
@@ -475,7 +432,7 @@ check "[7] exactly ONE review with marker for ${ESHA:0:12} (one poll later)" tes
 check "[7] the review is a COMMENT on commit ${ESHA:0:12}" jq -e --arg m "<!-- hermes-review commit:$ESHA -->" --arg s "$ESHA" \
   '[.[] | select((.body // "") | contains($m))][0] | .state == "COMMENTED" and .commit_id == $s' "$VF/reviews-e2e.json"
 end_stage ;;
-# ================================================================ [8] durability (G4/G5/G6)
+# ================================================================ [8] durability
 8)
 stage 8 "Durability: pod delete mid-run, rollout from Git, reschedule; state after each; unattended e2e/ PR (scripts/check-durability.sh)"
 DUR_ARGS=(--repo "$GH_REPO" --pat-file "$GH_PAT_FILE")
@@ -483,7 +440,7 @@ timeout 4300 bash "$HR_ROOT/scripts/check-durability.sh" "${DUR_ARGS[@]}" >"$VF/
 grep -E '^(FAIL|STOP)' "$OUT_DIR/check-durability-results.txt" 2>/dev/null | head -20 | while IFS= read -r l; do info "[8] check-durability" "$l"; done
 DSUM="$(grep '^SUMMARY: durability' "$OUT_DIR/check-durability-results.txt" 2>/dev/null | tail -1)"
 info "[8] check-durability summary" "${DSUM:-none} (rc $DRC; out/check-durability-results.txt)"
-verdict "[8] durability PASS (D1 D2 D3 G6)" "$([[ $DRC == 0 && $DSUM == "SUMMARY: durability PASS"* ]] && echo 0 || echo 1)"
+verdict "[8] durability PASS (D1 D2 D3 PR)" "$([[ $DRC == 0 && $DSUM == "SUMMARY: durability PASS"* ]] && echo 0 || echo 1)"
 end_stage ;;
 esac
 done

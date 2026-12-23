@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # open-sample-pr.sh --repo OWNER/NAME --pat-file PATH [--prefix sample/|e2e/] [--second-commit N]
-# Opens a sample pull request with KNOWN PROBLEMS so the Hermes review bot has something to review (ported from
-# spikes/05-workflow/open-sample-pr.sh). GitHub REST only (bash, curl, jq, base64; no git clone, no git push).
+# Opens a sample pull request with KNOWN PROBLEMS so the Hermes review bot has something to review.
+# GitHub REST only (bash, curl, jq, base64; no git clone, no git push).
 #   (no option)        -> new branch sample/<UTC timestamp> from the default branch's head commit, one new file
 #                         samples/user_lookup.py (one commit), PR titled "[sample] Add user lookup helpers (<ts>)"
 #   --second-commit N  -> one more commit (two more known problems) on PR N's sample/ branch
-#   --prefix e2e/      -> the same, on a branch e2e/<UTC timestamp> (verify.sh stage [7], G8); only sample/ or e2e/
+#   --prefix e2e/      -> the same, on a branch e2e/<UTC timestamp> (verify.sh stage [7]); only sample/ or e2e/
 # Output (stdout, machine-readable, nothing else): PR_NUMBER= HEAD_SHA= BRANCH= PR_URL=. Errors on stderr, exit 1.
 # Safety (the repo is also the public submission repo):
-#   - creates/updates only branches named sample/<...>; refuses any PR whose head is not sample/<...> or in a fork;
+#   - creates/updates only branches named sample/<...> or e2e/<...>; refuses any PR whose head is not one of them or in a fork;
 #   - only READS the default branch (its name and head SHA); every file write names the sample/ branch explicitly;
-#   - never merges, closes, edits or comments on any PR (PRs #1-#3 and spike05/* are never written);
-#   - scripts/lib/gh.sh refuses any other write (PATCH, DELETE, merge, a ref or file write outside sample/).
+#   - never merges, closes, edits or comments on any PR;
+#   - scripts/lib/gh.sh refuses any other write (PATCH, DELETE, merge, a ref or file write outside sample/ and e2e/).
 # Token: read only by gh.sh into a 0600 header file in /dev/shm/hermes-reviewer, deleted on every exit. No set -x.
 # Token needs: Contents read+write, Pull requests read+write, Metadata read.
 set -u

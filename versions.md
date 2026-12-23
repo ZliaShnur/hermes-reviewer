@@ -4,7 +4,7 @@ Everything the build installs or runs is pinned here. Images are never pulled fr
 time: third-party images use tag + `imagePullPolicy: IfNotPresent` with the digest recorded in
 `bootstrap/images.lock` and checked on the node.
 
-## From the design ([docs/design.md](docs/design.md))
+## Core components
 
 | Component | Version / reference | Digest / note |
 |---|---|---|
@@ -21,7 +21,7 @@ time: third-party images use tag + `imagePullPolicy: IfNotPresent` with the dige
 | relay / pr-bridge base | `python:3.13-alpine` | `sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e`; built as `localhost/hermes-relay:<src12>`, `localhost/pr-bridge:<src12>`, `imagePullPolicy: Never` |
 | Model | `qwen3.8:27b` (Ollama on the host) | reached via relay `172.30.0.1:11435` |
 
-## Newly pinned (checked 20 Dec 2026)
+## More pinned components (with upstream release dates)
 
 | Component | Version | Released | Source / note |
 |---|---|---|---|
@@ -32,7 +32,7 @@ time: third-party images use tag + `imagePullPolicy: IfNotPresent` with the dige
 | Registry | `docker.io/library/registry:3` | | digest recorded at fetch time (`bootstrap/images.lock`) |
 | helm | v3.19.0 | | push only; sha256 recorded at fetch time (`bootstrap/tools.lock`) |
 
-## Recorded at fetch time (20 Dec 2026, `scripts/prefetch.sh`)
+## Digests recorded by `scripts/prefetch.sh`
 
 | Artifact | Reference | Digest / sha256 |
 |---|---|---|
@@ -53,10 +53,10 @@ time: third-party images use tag + `imagePullPolicy: IfNotPresent` with the dige
 Exact digests and sha256 sums of everything fetched are in `bootstrap/images.lock`, `bootstrap/charts.lock` and
 `bootstrap/tools.lock`.
 
-## As built (final, 21 Dec 2026)
+## Notes
 
-| Component | Used | Note |
-|---|---|---|
-| Envoy Gateway HelmRelease | chart `gateway-helm` version `v1.10.1` from `oci://172.30.255.250:5000/charts` | the local registry holds the tag with the `v` prefix; `1.10.1` without it was not found (fixed in Envoy attempt 2) |
-| Model | `qwen3.8:27b` on 2x RTX 3090, host Ollama | OpenRouter config present but NOT TESTED |
-| gVisor platform | `ptrace` | `systrap` fails on WSL2 |
+- The Envoy Gateway HelmRelease asks for chart version `v1.10.1` (with the `v`): that is the tag the local
+  registry holds; `1.10.1` is not found.
+- gVisor runs with platform `ptrace`: `systrap` fails on WSL2.
+- The model is whatever the `reviewer` alias in `apps/llm-gateway/litellm-config.yaml` points at (default
+  `qwen3.8:27b` on host Ollama). The OpenRouter entry there is an example config, not exercised end to end.

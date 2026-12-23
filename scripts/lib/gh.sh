@@ -1,4 +1,4 @@
-# gh.sh - GitHub REST helpers (ported from spikes/05-workflow/gh-lib.sh). Sourced; bash + curl + jq.
+# gh.sh - GitHub REST helpers. Sourced; bash + curl + jq.
 # Inputs: GH_PAT_FILE (from --pat-file, else HR_PAT_FILE) = fine-grained PAT, token only; GH_REPO (from --repo) = owner/name.
 # The token is read ONLY to build a 0600 header file in /dev/shm/hermes-reviewer (tmpfs), used as `curl -H @file`.
 # It is never echoed, never on a command line, never in a log or out/. Callers: `trap gh_cleanup EXIT` and
@@ -7,12 +7,10 @@
 # Write guard (defence in depth): GH_READONLY=1 refuses every non-GET. Otherwise only these writes pass, and only
 # for a branch under one of GH_BRANCH_PREFIXES (sample/, e2e/): POST /repos/R/git/refs (ref refs/heads/<prefix>...),
 # PUT /repos/R/contents/<path> (body .branch <prefix>...), POST /repos/R/pulls (body .head <prefix>...).
-# Label writes (G8), label no-check only: POST /repos/R/issues/<n>/labels (body exactly {"labels":["no-check"]}) and
+# Label writes, label no-check only: POST /repos/R/issues/<n>/labels (body exactly {"labels":["no-check"]}) and
 # DELETE /repos/R/issues/<n>/labels/no-check, <n> digits only, and only when GET /repos/R/pulls/<n> shows an OPEN PR
 # whose head is a <prefix> branch of GH_REPO itself. Creating the repo label POST /repos/R/labels (body name no-check
-# only) needs the opt-in GH_ALLOW_LABEL_CREATE=1. One more write, only when the caller sets
-# GH_ALLOW_SPIKE05_DELETE=1 (scripts/cleanup-github.sh only): DELETE /repos/R/git/refs/heads/spike05/<name>, <name>
-# matching ^[A-Za-z0-9._-]+$ (no '/', no '..', no query). Every other DELETE is refused. No PATCH, no merge, ever.
+# only) needs the opt-in GH_ALLOW_LABEL_CREATE=1. Every other DELETE is refused. No PATCH, no merge, ever.
 GH_PAT_FILE="${GH_PAT_FILE:-${HR_PAT_FILE:-}}"
 GH_REPO="${GH_REPO:-}"
 GH_API="https://api.github.com"
@@ -21,7 +19,6 @@ GH_BRANCH_PREFIXES=("sample/" "e2e/")
 GH_SKIP_LABEL_NAME="no-check"
 GH_TMP_DIR="/dev/shm/hermes-reviewer"
 GH_READONLY="${GH_READONLY:-0}"
-GH_ALLOW_SPIKE05_DELETE="${GH_ALLOW_SPIKE05_DELETE:-0}"
 GH_ALLOW_LABEL_CREATE="${GH_ALLOW_LABEL_CREATE:-0}"
 GH_HDR=""; GH_OUT=""; GH_CODE=""
 
@@ -70,8 +67,7 @@ _gh_pr_label_target_ok() {
   [[ $code == 200 && $state == open && $repo == "$GH_REPO" ]] && _gh_branch_ok "$ref"
 }
 
-# _gh_write_ok METHOD PATH BODY -> 0 only for the allowed prefix-branch writes, the no-check label writes and the
-# opt-in spike05/ delete (see header)
+# _gh_write_ok METHOD PATH BODY -> 0 only for the allowed prefix-branch writes and the no-check label writes (see header)
 _gh_write_ok() {
   local m="$1" p="$2" b="$3" r="/repos/$GH_REPO" n
   [[ $GH_READONLY == 1 ]] && { echo "gh.sh: GH_READONLY=1 refuses $m" >&2; return 1; }
@@ -92,11 +88,8 @@ _gh_write_ok() {
     "POST $r/labels")
       [[ $GH_ALLOW_LABEL_CREATE == 1 ]] &&
       jq -e --arg l "$GH_SKIP_LABEL_NAME" '(.name == $l) and ((keys - ["name","color","description"]) == [])' <<<"$b" >/dev/null 2>&1 ;;
-    "DELETE $r/git/refs/heads/spike05/"*)
-      [[ $GH_ALLOW_SPIKE05_DELETE == 1 && -z $b && ${p#"$r/git/refs/heads/spike05/"} =~ ^[A-Za-z0-9._-]+$ &&
-         ${p#"$r/git/refs/heads/spike05/"} != *..* ]] ;;
     *) false ;;
-  esac || { echo "gh.sh: write refused: $m $p (only sample/ or e2e/ branch, file and PR creation, the no-check label writes, and the opt-in spike05/ branch delete)" >&2; return 1; }
+  esac || { echo "gh.sh: write refused: $m $p (only sample/ or e2e/ branch, file and PR creation and the no-check label writes)" >&2; return 1; }
 }
 
 # gh_api METHOD PATH [JSON_BODY] : body -> $GH_OUT, HTTP code -> $GH_CODE; returns 0 on 2xx. Never prints headers.

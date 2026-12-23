@@ -21,7 +21,7 @@ spec:
     crds: Skip
   upgrade:
     crds: Skip
-  # G9: the 0.10.7 controller exits 1 when its first DB migration runs before kagent-postgresql.kagent.svc
+  # The 0.10.7 controller exits 1 when its first DB migration runs before kagent-postgresql.kagent.svc
   # resolves (no retry; fixed upstream only in 1.1, #3805). The chart has no initContainers value, so a
   # bounded wait (pg_isready, no password, max 90 x 2 s) is added as an init container by a post-renderer.
   postRenderers:
@@ -52,7 +52,7 @@ spec:
                     resources:
                       requests: {cpu: 10m, memory: 16Mi}
                       limits: {cpu: 100m, memory: 64Mi}
-          # G2-fix-B: chart 0.10.7 has no automount value; kagent-ui and kagent-postgresql never call the Kubernetes
+          # Chart 0.10.7 has no automount value; kagent-ui and kagent-postgresql never call the Kubernetes
           # API, so their pods get no API token (the controller keeps its token: it needs the API).
           - target:
               kind: Deployment

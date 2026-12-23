@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# restart-hermes.sh - documented Hermes restart (Q44, replaces the A1 roller): delete the Sandbox hermes-review/hermes-r,
+# restart-hermes.sh - documented Hermes restart and rollout: delete the Sandbox hermes-review/hermes-r,
 # let Flux (Kustomization app-hermes) recreate it, and prove the PVC "data" (whenDeleted: Retain) and its run journal survive.
 # Prints: PASS: Sandbox recreated, same PVC UID <uid>   and   PASS: list_runs still lists <n> runs
 # Results: out/restart-hermes-results.txt, details out/restart-hermes-details.log. Never reads or prints a Secret.

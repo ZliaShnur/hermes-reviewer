@@ -44,9 +44,7 @@ while (( $# )); do
 done
 [[ $GVISOR_PLATFORM == ptrace || $GVISOR_PLATFORM == systrap ]] || stop "--gvisor-platform must be ptrace or systrap"
 
-# Phase list. Later tasks extend it:
-#   T6: "build" between "registry" and "images" (phase_build below; needs no --repo / --pat-file).
-#   T4: append "secrets flux wait" after "images" (and add them to GH_PHASES if they talk to GitHub).
+# Phase list, in order ("build" needs no --repo / --pat-file; GH_PHASES lists the phases that talk to GitHub).
 PHASES=(prereq gvisor network cluster relay registry build images secrets flux wait)
 GH_PHASES=" prereq secrets flux "          # phases that need --repo / --pat-file
 declare -A UNTIL_LAST=([cluster]=images [flux]="${PHASES[-1]}")
@@ -237,8 +235,8 @@ phase_registry() {
       case_="reused (matches the spec)"; timeout 60 docker start "$HR_REG_NAME" >/dev/null 2>&1
     else
       # never remove a container we did not create: stop it, turn off its restart policy, rename it (reversible)
-      new="$HR_REG_NAME-spike"; local i=1
-      while timeout 20 docker inspect "$new" >/dev/null 2>&1; do new="$HR_REG_NAME-spike-$((i++))"; done
+      new="$HR_REG_NAME-old"; local i=1
+      while timeout 20 docker inspect "$new" >/dev/null 2>&1; do new="$HR_REG_NAME-old-$((i++))"; done
       case_="renamed: existing $HR_REG_NAME ($(timeout 20 docker inspect "$HR_REG_NAME" -f '{{.Config.Image}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)) stopped, restart=no, renamed to $new"
       timeout 60 docker stop "$HR_REG_NAME" >>"$DETAILS" 2>&1
       timeout 30 docker update --restart=no "$HR_REG_NAME" >>"$DETAILS" 2>&1
@@ -260,10 +258,10 @@ phase_registry() {
   done 3< <(lock_rows "$LOCK_DIR/charts.lock")
 }
 
-# ---------------------------------------------------------------- build (T6)
+# ---------------------------------------------------------------- build
 # phase build: build images/relay and images/pr-bridge offline, tag them localhost/<x>:<src12> (src12 from
 # scripts/lib/image-tags.sh), load them into the kind node, then refuse a mismatch with the tags in the Git
-# manifests (T7). The base is pinned by digest; phase_build loads it from the cache itself (its images.lock
+# manifests. The base is pinned by digest; phase_build loads it from the cache itself (its images.lock
 # row, same helper as phase_images; skipped when docker already has it), so "--only build" works on a fresh
 # host. Nothing is pulled.
 HR_BUILD_BASE='python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e'
@@ -289,11 +287,11 @@ phase_build() {
       stop "build: kind load $ref failed"
     built["$repo"]="$ref"
   done
-  # Tags in Git (T7 manifests). Skipped with INFO while no manifest carries a localhost/ image yet.
+  # Tags in Git (manifests). Skipped with INFO while no manifest carries a localhost/ image yet.
   mapfile -t gr < <(grep -rhoE 'localhost/(hermes-relay|pr-bridge):[A-Za-z0-9._-]+' \
                       "$HR_ROOT/apps" "$HR_ROOT/clusters" 2>/dev/null | LC_ALL=C sort -u)
   if (( ${#gr[@]} == 0 )); then
-    info "build" "no T7 manifest with a localhost/ image tag yet: Git tag check skipped"
+    info "build" "no manifest with a localhost/ image tag yet: Git tag check skipped"
   else
     for g in "${gr[@]}"; do
       br="${built[${g%%:*}]:-}"

@@ -80,8 +80,8 @@ class Config:
         self.max_patch_chars = int(e.get("MAX_PATCH_CHARS", "60000"))
         self.gh_timeout = float(e.get("GITHUB_TIMEOUT", "30"))
         # Which PRs the trigger reviews: every open PR whose number is >= min_pr (set via /control), except
-        # PRs labelled SKIP_LABEL (default "no-check", case-insensitive), drafts (until ready for review) and
-        # spike05/* heads. SKIP_LABEL set to "" or whitespace only: the trigger refuses to poll (fail closed).
+        # PRs labelled SKIP_LABEL (default "no-check", case-insensitive), drafts (until ready for review).
+        # SKIP_LABEL set to "" or whitespace only: the trigger refuses to poll (fail closed).
         self.skip_label = e.get("SKIP_LABEL", "no-check").strip()
         self.min_pr = int(e.get("MIN_PR", "0"))
 
@@ -384,9 +384,7 @@ class Bridge:
                 continue
             seen.add(pr)
             labels = {str((x or {}).get("name") or "").strip().lower() for x in (p.get("labels") or [])}
-            ref = str((p.get("head") or {}).get("ref") or "")
-            reason = ("no_check" if skip in labels else "draft" if p.get("draft") is True
-                      else "spike05" if ref.startswith("spike05/") else None)
+            reason = "no_check" if skip in labels else "draft" if p.get("draft") is True else None
             if reason:                    # no state for a skipped head: once it is eligible, it is reviewed once
                 self.skipped[pr] = {"sha": sha, "reason": reason}
                 if (pr, sha, reason) not in self._skip_logged:

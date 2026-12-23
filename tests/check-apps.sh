@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # check-apps.sh - Flux stage apps: LiteLLM gateway, Hermes Sandbox hermes-r (pr-review plugin), kagent BYO Agent
-# hermes-review and pr-bridge (ported from spike 05 run.sh stages 0-4).
+# hermes-review and pr-bridge.
 # Results: out/check-apps-results.txt (PASS/FAIL/INFO/STOP), details out/check-apps-details.log.
 # Never reads or prints a Secret: in-pod helpers (scripts/lib/incluster.sh) read every token inside the pod.
 # The caller warms the model first (the first Hermes turn on a fresh pod takes 150-185 s).

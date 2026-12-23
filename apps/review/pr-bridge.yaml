@@ -25,7 +25,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
       - name: bridge
-        image: localhost/pr-bridge:792b612abfa2
+        image: localhost/pr-bridge:a651a9d2beb2
         imagePullPolicy: Never
         ports:
         - {name: http, containerPort: 8080}

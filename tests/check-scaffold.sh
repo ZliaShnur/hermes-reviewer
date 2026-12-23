@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# T1 scaffold check: clone/origin, main history, secret scan (clean + planted token + plaintext secrets file),
-# .gitignore, pre-push hook. Results: out/check-scaffold-results.txt (fresh per run). Never prints a secret.
+# Scaffold check: required files, secret scan (clean + planted token + plaintext secrets file), .gitignore,
+# pre-push hook. Holds on any clone or fork. Results: out/check-scaffold-results.txt (fresh per run). Never prints a secret.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 1
@@ -13,35 +13,24 @@ rec() { echo "$1: $2" | tee -a "$RES"; }
 verdict() { if [[ $2 == 0 ]]; then rec PASS "$1"; else rec FAIL "$1"; fi; }
 echo "# check-scaffold $(date -Is)" >>"$DET"
 
-URL=https://github.com/ZliaShnur/hermes-reviewer.git
-# Remote head of main recorded by the 20:35 preflight (initial README commit line).
-BASE=ecc062d88bbc
-
-# 1. clone + origin
-o="$(g remote get-url origin 2>>"$DET")"
-[[ -d $ROOT/.git && $o == "$URL" ]]; verdict "repo cloned, origin = $URL" $?
-
-# 2. main has the initial README commit and is not force-rewritten
-hist_ok() {
-  local root base
-  timeout 90 git -c safe.directory="$ROOT" -C "$ROOT" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
-    fetch -q origin main >>"$DET" 2>&1 || { echo "fetch failed" >>"$DET"; return 1; }
-  root="$(g rev-list --max-parents=0 main 2>>"$DET" | tail -1)" || return 1
-  echo "root commit: $root" >>"$DET"
-  g ls-tree --name-only "$root" | grep -qi '^readme' || { echo "root commit has no README" >>"$DET"; return 1; }
-  base="$(g rev-parse --verify -q "$BASE^{commit}")" || { echo "base $BASE missing" >>"$DET"; return 1; }
-  g merge-base --is-ancestor "$base" origin/main || { echo "base not in origin/main" >>"$DET"; return 1; }
-  g merge-base --is-ancestor origin/main main || { echo "origin/main not an ancestor of local main" >>"$DET"; return 1; }
-  return 0
+# 1. required files
+files_ok() {
+  local f rc=0
+  for f in README.md docs/architecture.md docs/decisions.md versions.md scripts/bootstrap.sh scripts/verify.sh \
+           scripts/secret-scan.sh scripts/teardown.sh .gitignore .githooks/pre-push secrets/kustomization.yaml; do
+    [[ -s $ROOT/$f ]] || { echo "missing: $f" >>"$DET"; rc=1; }
+  done
+  [[ -d $ROOT/clusters/local ]] || { echo "missing: clusters/local/" >>"$DET"; rc=1; }
+  return $rc
 }
-hist_ok; verdict "main contains the initial README commit and is not force-rewritten" $?
+files_ok; verdict "required files present" $?
 
 SCAN="$ROOT/scripts/secret-scan.sh"
-# 3. clean repo
+# 2. clean repo
 if [[ -f $SCAN ]]; then bash "$SCAN" >>"$DET" 2>&1; rc=$?; else echo "secret-scan.sh missing" >>"$DET"; rc=1; fi
 verdict "secret scan clean on the repo" $rc
 
-# 4. planted ghp_ token (generated at run time, out/ is gitignored; the literal is never in a tracked file)
+# 3. planted ghp_ token (generated at run time, out/ is gitignored; the literal is never in a tracked file)
 T="$OUT/scan-test"; rm -rf "$T"; mkdir -p "$T/secrets"
 pfx="gh""p_"
 tok="$pfx$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 36)"
@@ -56,7 +45,7 @@ planted_ok() {
 }
 planted_ok; verdict "secret scan catches a planted ghp_ token" $?
 
-# 5. plaintext secrets/ file (no sops: / mac:), and a fake *.sops.yaml with sops:/mac: lines but a plaintext data value
+# 4. plaintext secrets/ file (no sops: / mac:), and a fake *.sops.yaml with sops:/mac: lines but a plaintext data value
 printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: demo\nstringData:\n  token: not-a-real-value\n' >"$T/secrets/plain.yaml"
 printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: demo\ndata:\n  token: bm90LWEtcmVhbC12YWx1ZQ==\nsops:\n  mac: fake\n' >"$T/secrets/fake.sops.yaml"
 plain_ok() {
@@ -72,10 +61,10 @@ plain_ok() {
 plain_ok; verdict "secret scan catches a plaintext secrets/ file (plain and fake-sops)" $?
 rm -rf "$T"
 
-# 6. .gitignore
+# 5. .gitignore
 g check-ignore -q out/x.txt && g check-ignore -q some/dir/test.agekey; verdict ".gitignore ignores out/ and *.agekey" $?
 
-# 7. pre-push hook
+# 6. pre-push hook
 hook_ok() {
   local h="$ROOT/.githooks/pre-push"
   [[ -f $h ]] && bash -n "$h" && grep -q 'secret-scan.sh' "$h" && [[ "$(g config --get core.hooksPath)" == .githooks ]]

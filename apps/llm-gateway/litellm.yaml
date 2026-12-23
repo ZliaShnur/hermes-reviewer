@@ -1,4 +1,4 @@
-# LiteLLM gateway (ported from spike 05). Stateless: no database, master key only (virtual keys need LiteLLM's
+# LiteLLM gateway. Stateless: no database, master key only (virtual keys need LiteLLM's
 # Postgres; not used). Image from bootstrap/images.lock, preloaded on the node (IfNotPresent, never pulled here).
 apiVersion: apps/v1
 kind: Deployment
@@ -31,7 +31,7 @@ spec:
         env:
         - {name: LITELLM_LOCAL_MODEL_COST_MAP, value: "True"}
         - {name: LITELLM_LOG, value: "INFO"}
-        # non-root (G2-fix-A): the image only writes .pyc under /app/.venv and files in /tmp at start (probe 16:40)
+        # non-root: the image only writes .pyc under /app/.venv and files in /tmp at start
         - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
         - {name: HOME, value: "/tmp"}
         - name: LITELLM_MASTER_KEY

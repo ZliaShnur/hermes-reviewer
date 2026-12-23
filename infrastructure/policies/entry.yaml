@@ -1,5 +1,5 @@
 # Rule 8: the entry Envoy proxy pods (envoy-gateway-system, owning gateway kagent/hermes-entry) -> kagent controller 8083
-# and kagent UI 8080. namespaceSelector + podSelector in ONE from element = AND (G2-fix-A); not the envoy-gateway controller.
+# and kagent UI 8080. namespaceSelector + podSelector in ONE from element = AND; not the envoy-gateway controller.
 # Ingress-only additions; the kagent default deny and the other allows stay as they are.
 ---
 apiVersion: networking.k8s.io/v1

@@ -1,5 +1,5 @@
-# incluster.sh - calls into the apps from inside their pods (sourced after common.sh; used by tests/check-apps.sh,
-# T8 and T9). No token ever passes through the host shell, argv or a log: each helper reads its bearer inside the pod
+# incluster.sh - calls into the apps from inside their pods (sourced after common.sh; used by tests/check-apps.sh
+# and scripts/verify.sh). No token ever passes through the host shell, argv or a log: each helper reads its bearer inside the pod
 # (pr-bridge: /var/run/bridge/token; Hermes: $LITELLM_API_KEY from the container env).
 #   bridge_call METHOD PATH [JSON]   -> body, last line "HTTP <code>"   (IC_NOAUTH=1: send no Authorization header)
 #   kagent_rpc TIMEOUT TEXT OUTFILE [CTX] -> A2A 0.3 message/send to $KAGENT_A2A_URL (from pr-bridge), raw reply in
@@ -33,7 +33,7 @@ bridge_call() {
     python -c "$_IC_BRIDGE_PY" "$m" "$p" "${IC_NOAUTH:-0}" 180
 }
 
-# Runs in the pr-bridge pod: argv TIMEOUT TEXT; posts what pr-bridge posts (spike 05 rpc_agent) to $KAGENT_A2A_URL.
+# Runs in the pr-bridge pod: argv TIMEOUT TEXT; posts what pr-bridge posts to $KAGENT_A2A_URL.
 _IC_RPC_PY='
 import sys, os, json, time, urllib.request, urllib.error
 to, text = float(sys.argv[1]), sys.argv[2]
@@ -80,7 +80,7 @@ sys.stdout.write(body.decode("utf-8", "replace") + "\nHTTP %d\n" % c)
 '
 llm_chat() { IC_T=640 hermes_py "$_IC_LLM_PY" "$IC_LITELLM_URL" "$1"; }
 
-reply_of() { # spike 05 reply_of: artifacts text, else status message text, else message parts
+reply_of() { # artifacts text, else status message text, else message parts
   sed -e '$d' -e 's/^data: //' "$1" 2>/dev/null | grep '^{' | jq -rs '
     [ .[] | (.result // .) | objects
       | ( [ (.artifacts[]?.parts[]?.text // empty) ] | join(" ") ) as $a

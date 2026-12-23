@@ -15,7 +15,7 @@ spec:
       image: localhost/hermes-relay:c815df740e37
       imagePullPolicy: Never
       replicas: 1
-      # G2-fix-B: own SA without an API token (hermes-review-relay-sa.yaml).
+      # Own ServiceAccount without an API token (hermes-review-relay-sa.yaml).
       serviceAccountName: hermes-review-relay
       env:
         - name: HERMES_URL

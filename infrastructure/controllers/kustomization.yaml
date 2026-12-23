@@ -17,7 +17,7 @@ patches:
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy
         value: IfNotPresent
-  # G2-fix-B: the vendored manifest sets no securityContext. Non-root, no privilege escalation, no capabilities,
+  # The vendored manifest sets no securityContext. Non-root, no privilege escalation, no capabilities,
   # RuntimeDefault seccomp, read-only root filesystem (the controller writes nothing to disk).
   - target:
       kind: Deployment

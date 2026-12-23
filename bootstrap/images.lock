@@ -1,5 +1,5 @@
 # ref digest tarfile where=node|docker   (tarfile relative to $HR_CACHE; digest = registry top-level digest)
-# Recorded 20 Dec 2026. where=node: imported into the kind node; where=docker: used by the docker engine.
+# where=node: imported into the kind node; where=docker: used by the docker engine.
 # Order matters for scripts/prefetch.sh only in that Envoy rows are fetched last.
 docker.io/nousresearch/hermes-agent:stable sha256:b0e5bdb038494622edd69233e3878742acd71a76627f5af0539528a54511b650 hermes-agent-b0e5bdb03849.tar where=node
 ghcr.io/kagent-dev/kagent/controller:0.10.7 sha256:5a96e98c4a86baa34490378b5feee5f22d22ac20ad615678711b2a30eb240860 oci/ghcr.io_kagent-dev_kagent_controller_0.10.7-5a96e98c4a86.tar where=node

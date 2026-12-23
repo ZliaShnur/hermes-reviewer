@@ -5,11 +5,13 @@
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
-# G3: literal scan of EVERY GitHub token file (pr-bridge, sample-PR, push, old spike PAT). HR_PAT_FILES (space-separated)
-# replaces the list; HR_PAT_FILE, if set, is added. Missing files are skipped; at least one must be readable + non-empty.
-SD=/mnt/c/Dev/Hermes/secrets
-read -r -a PAT_FILES <<<"${HR_PAT_FILES:-$SD/github-pat-pr-bridge.txt $SD/github-pat-sample-pr.txt $SD/github-pat-push.txt $SD/github-pat-spike.txt}"
+# Literal scan of every token file listed in HR_PAT_FILES (space-separated); HR_PAT_FILE, if set, is added. Missing
+# files are skipped; if files are given, at least one must be readable + non-empty. With none given, the pattern rules
+# still run and the scan says "no token files given".
+# HR_SCAN_DENY_PATHS (space-separated folder names, e.g. "notes drafts/private"): files under them are refused.
+read -r -a PAT_FILES <<<"${HR_PAT_FILES:-}"
 [[ -n ${HR_PAT_FILE:-} ]] && PAT_FILES+=("$HR_PAT_FILE")
+read -r -a DENY_PATHS <<<"${HR_SCAN_DENY_PATHS:-}"
 g() { git -c safe.directory="$ROOT" -C "$ROOT" "$@"; }
 
 # Rule literals are built by concatenation so this file never matches its own rules.
@@ -36,12 +38,10 @@ for f in "${FILES[@]}"; do [[ -f $f ]] && EXIST+=("$f"); done
 # ---- path rules (private material never goes public)
 for f in "${FILES[@]}"; do
   p="${f#./}"
-  case "$p" in
-    spikes/*|*/spikes/*)                       fail "$p" "path:spikes" ;;
-    docs/working-notes/*|*/docs/working-notes/*) fail "$p" "path:docs/working-notes" ;;
-    docs/research/*|*/docs/research/*)         fail "$p" "path:docs/research" ;;
-    docs/assignment/*|*/docs/assignment/*)     fail "$p" "path:docs/assignment" ;;
-  esac
+  for d in "${DENY_PATHS[@]}"; do
+    d="${d%/}"; [[ -n $d ]] || continue
+    [[ $p == "$d"/* || $p == */"$d"/* ]] && fail "$p" "path:$d"
+  done
   # secrets/*.yaml must be SOPS-encrypted (sops: and mac: present)
   if [[ $p =~ (^|/)secrets/[^/]+\.ya?ml$ && -f $f ]]; then
     if [[ $p =~ (^|/)secrets/kustomization\.ya?ml$ ]]; then
@@ -79,7 +79,9 @@ cleanup() { [[ -n $PATS ]] && rm -f "$PATS"; }
 trap cleanup EXIT
 umask 077
 NPAT=0
-if PATS="$(mktemp /dev/shm/hrscan.XXXXXX 2>/dev/null)"; then
+if (( ${#PAT_FILES[@]} == 0 )); then
+  echo "secret scan: no token files given (HR_PAT_FILES), literal token scan skipped"
+elif PATS="$(mktemp /dev/shm/hrscan.XXXXXX 2>/dev/null)"; then
   for pf in "${PAT_FILES[@]}"; do
     [[ -r $pf && -s $pf ]] || continue
     tr -d '\r' <"$pf" | grep -v '^[[:space:]]*$' >>"$PATS" 2>/dev/null && NPAT=$((NPAT + 1))

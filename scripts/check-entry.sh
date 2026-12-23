@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# check-entry.sh - the single entry point (plan Task 10, design rule 8). Results: out/check-entry-results.txt (fresh per run).
+# check-entry.sh - the single entry point. Results: out/check-entry-results.txt (fresh per run).
 # Entry = 127.0.0.1:18080 (kind extraPortMapping, listenAddress 127.0.0.1) -> node port 30080 -> Envoy Gateway `kagent/hermes-entry`.
 # Routes: `/api/a2a/` -> kagent-controller:8083, `/` -> kagent-ui:8080. Nothing may route to Hermes, pr-bridge or LiteLLM.
-# The LAN check is the port of the S01 "Entry point is NOT reachable on the LAN address" check (WSL mirrored networking:
+# The LAN check checks that the entry point is NOT reachable on the LAN address (WSL mirrored networking:
 # eth0 carries the Windows LAN address). No token is read here; no Secret is read or printed.
 #   bash scripts/check-entry.sh [--no-hr-up]
 set -u
@@ -13,7 +13,7 @@ cd "$HR_ROOT" || exit 2
 ENTRY_PORT="${ENTRY_PORT:-18080}"
 ENTRY="http://127.0.0.1:$ENTRY_PORT"
 EG_NS=envoy-gateway-system
-# kagent 0.10 serves the A2A 0.3 card name (spike 04b); the old agent.json path answers with a JSON-RPC error.
+# kagent 0.10 serves the A2A 0.3 card name; the old agent.json path answers with a JSON-RPC error.
 AGENT_CARD="/api/a2a/kagent/hermes-review/.well-known/agent-card.json"
 # Paths that would only answer if a route reached pr-bridge (/collect), LiteLLM (/v1/models) or Hermes A2A :9900 (agent card at /).
 NO_ROUTE_PATHS=(/collect /v1/models /.well-known/agent.json)

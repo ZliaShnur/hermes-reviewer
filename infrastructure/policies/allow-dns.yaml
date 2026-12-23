@@ -1,4 +1,4 @@
-# Every pod in the four app namespaces may reach kube-dns on UDP/TCP 53 (spike 01 np-deny.yaml).
+# Every pod in the four app namespaces may reach kube-dns on UDP/TCP 53.
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

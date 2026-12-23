@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # label-pr.sh --repo OWNER/NAME --pat-file PATH (--ensure | --add N | --remove N)
-# G8: the opt-out label writes for scripts/verify.sh stage [7]. GitHub REST only, through scripts/lib/gh.sh, label no-check only.
+# The opt-out label writes for scripts/verify.sh stage [7]. GitHub REST only, through scripts/lib/gh.sh, label no-check only.
 #   --ensure    GET /repos/R/labels/no-check; when 404: ONE POST /repos/R/labels (name no-check), opt-in GH_ALLOW_LABEL_CREATE=1,
 #               never retried. Exit 3 when GitHub refuses: a person creates the label on the repo's Issues > Labels page.
 #   --add N     POST /repos/R/issues/N/labels {"labels":["no-check"]}

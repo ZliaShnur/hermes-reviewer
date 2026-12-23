@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# check-network.sh - NetworkPolicy checks (plan Task 9, design 7.9). Results: out/check-network-results.txt (fresh per run).
+# check-network.sh - NetworkPolicy checks. Results: out/check-network-results.txt (fresh per run).
 # Every probe is a TCP connect from inside a pod (python socket, 5 s timeout, DNS resolved first and printed in the
 # details log). "blocked" means the connect TIMED OUT (policy drop); "refused" or "connected" is a FAIL.
 # Unlisted-port probes go to the pod IP (a ClusterIP without that port would time out even with no policy).
-# S5 (T6 review): Hermes A2A ingress (9900) must be closed to every pod except the kagent relay/controller,
+# Hermes A2A ingress (9900) must be closed to every pod except the kagent relay/controller,
 # checked from pr-bridge (review) and from a throwaway probe pod in `default` (no policies there).
 # No token is read here; no Secret is read or printed.
 #   bash scripts/check-network.sh [--no-hr-up]
@@ -78,7 +78,7 @@ else _rec FAIL "blocked: hermes -> api.github.com:443 (got $NP_R, resolved $NP_I
 expect_blocked "hermes -> kubernetes.default.svc:443" hermes kubernetes.default.svc.cluster.local 443
 expect_blocked "hermes -> pr-bridge.review:9999 (unlisted port)" hermes "$BRIDGE_IP" 9999
 
-step "S5: Hermes A2A ingress only from kagent"
+step "Hermes A2A ingress only from kagent"
 expect_blocked "pr-bridge.review -> hermes-r.hermes-review:9900" bridge "$A2A_HOST" 9900
 _kc -n default delete pod "$NP_PROBE_POD" --ignore-not-found --now --wait=true >/dev/null 2>&1
 IMG="$(_kc -n "$IC_BRIDGE_NS" get deploy pr-bridge -o jsonpath='{.spec.template.spec.containers[?(@.name=="bridge")].image}')"
@@ -96,7 +96,7 @@ if [[ ${NP_R:-} == timeout ]]; then _rec PASS "blocked: probe pod (default) -> h
 else _rec FAIL "blocked: probe pod (default) -> hermes-r.hermes-review:9900 (got ${NP_R:-no result}, image ${IMG:-none})"; fi
 
 step "entry policy: only the entry Envoy pods reach kagent :8083/:8080"
-# G2-fix-A: a throwaway pod in envoy-gateway-system WITHOUT the Envoy owning-gateway labels must time out on the
+# A throwaway pod in envoy-gateway-system WITHOUT the Envoy owning-gateway labels must time out on the
 # kagent controller (8083) and UI (8080) pod IPs; the entry route itself is covered by check-entry.sh. Pod deleted after.
 NP_ENTRY_POD="${NP_ENTRY_POD:-hr-np-entry-probe}"
 for t in "controller 8083" "ui 8080"; do

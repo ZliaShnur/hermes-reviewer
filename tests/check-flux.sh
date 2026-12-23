@@ -7,7 +7,7 @@ HR_NAME=check-flux
 source "$(dirname "${BASH_SOURCE[0]}")/../scripts/lib/common.sh"
 cd "$HR_ROOT" || exit 2
 
-PAT_FILE="${HR_PAT_FILE:-/mnt/c/Dev/Hermes/secrets/github-pat-pr-bridge.txt}"   # G3: the token bootstrap puts into Secret github-pat
+PAT_FILE="${HR_PAT_FILE:-}"   # required for the token check: the file bootstrap.sh --pat-file put into Secret github-pat
 AGE_KEY="${HR_AGE_KEY:-/var/lib/hermes-reviewer/age.agekey}"
 FS=flux-system
 SEC_NAMES=(github-pat pr-bridge-token hermes-review-tokens hermes-review-peer litellm-keys)

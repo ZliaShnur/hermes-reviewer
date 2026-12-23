@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# check-durability.sh [--repo OWNER/NAME] [--pat-file PATH]   (G4/G5/G6; called by verify.sh --stage 8)
+# check-durability.sh [--repo OWNER/NAME] [--pat-file PATH]   (called by verify.sh --stage 8)
 # Proves that Hermes state survives three disruptions and that a normal-branch PR is reviewed unattended:
-#   G6  unattended PR on an e2e/ branch (not sample/): open it, a second commit later, touch nothing; timeline
+#   PR  unattended PR on an e2e/ branch (not sample/): open it, a second commit later, touch nothing; timeline
 #       commit (GitHub) -> bridge task_sent -> journal events -> review submitted_at; exactly ONE COMMENT per commit.
 #   D1  pod delete mid-run: a sample/ PR, second commit, delete pod hermes-review/hermes-r while the run is
 #       collected|reviewed, resume from the journal, ONE review per commit (as verify.sh [5]).
@@ -17,7 +17,7 @@
 # (least privilege, hermes-config.yaml platform_toolsets.a2a), so this proves the memory STORE survives.
 # Results: out/check-durability-results.txt (+ SUMMARY: durability ... line), facts out/facts/durability/.
 # GitHub: READS only here (gh.sh GH_READONLY=1); writes only via scripts/open-sample-pr.sh (sample/ + e2e/ branches)
-# and the D2 commit via commit-push.sh (HR_COMMIT_PUSH, outside the repo). Never merges or closes a PR.
+# and the D2 commit via the script in HR_COMMIT_PUSH (yours, it commits + pushes main). Never merges or closes a PR.
 # Never deletes the Sandbox except via restart-hermes.sh, never the PVC. No Secret reads. No set -x.
 set -u
 set +x
@@ -42,12 +42,12 @@ HR_NAME=check-durability
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 # shellcheck source=lib/incluster.sh
 source "$HR_ROOT/scripts/lib/incluster.sh"
-GH_PAT_FILE="${PAT_ARG:-${HR_PAT_FILE:-/mnt/c/Dev/Hermes/secrets/github-pat-sample-pr.txt}}"   # sample-PR token
+GH_PAT_FILE="${PAT_ARG:-${HR_PAT_FILE:-}}"   # sample-PR token (--pat-file or HR_PAT_FILE, required)
 GH_REPO="$REPO_ARG"
 GH_READONLY=1
 # shellcheck source=lib/gh.sh
 source "$HR_ROOT/scripts/lib/gh.sh"
-COMMIT_PUSH="${HR_COMMIT_PUSH:-/mnt/c/Dev/Hermes/tools/commit-push.sh}"
+COMMIT_PUSH="${HR_COMMIT_PUSH:-}"   # required: a script that commits + pushes main (D2)
 UNCORDON=""
 cleanup() { [[ -n $UNCORDON ]] && timeout 60 kubectl --context "$HR_CONTEXT" uncordon "$UNCORDON" >/dev/null 2>&1; gh_cleanup; }
 trap cleanup EXIT
@@ -55,7 +55,7 @@ trap 'exit 130' INT TERM HUP
 cd "$HR_ROOT" || exit 2
 DF="$OUT_DIR/facts/durability"; mkdir -p "$DF"
 HNS=hermes-review; HPOD=hermes-r; BNS=review; FS=flux-system
-declare -A RES=([G6]=FAIL [D1]=FAIL [D2]=FAIL [D3]=FAIL)
+declare -A RES=([PR]=FAIL [D1]=FAIL [D2]=FAIL [D3]=FAIL)
 echo "# check-durability $(date -Is)" >>"$DETAILS"
 
 # ---------------------------------------------------------------- helpers
@@ -168,13 +168,14 @@ state_block() {
   conv="$(IC_T=60 hermes_py "$_CONV_PY" "$CTX" </dev/null 2>>"$DETAILS" | tail -1)"; info "[$L] files on the PVC naming $CTX (name size)" "${conv:-none}"
   kagent_rpc 900 "List the earlier PR review runs: call pr_review_list_runs and reply with one line per run: pr, the first 12 characters of commit_id, status." "$DF/list-runs-$L.txt"
   rc="$(reply_of "$DF/list-runs-$L.txt")"; info "[$L] list_runs reply" "$(cut -c1-400 <<<"$rc")"
-  check "[$L] run history: list_runs through kagent lists the G6 commits" bash -c 'grep -qi -- "${2:0:7}" <<<"$1" && grep -qi -- "${3:0:7}" <<<"$1"' _ "$rc" "$GSHA1" "$GSHA2"
+  check "[$L] run history: list_runs through kagent lists the e2e/ PR commits" bash -c 'grep -qi -- "${2:0:7}" <<<"$1" && grep -qi -- "${3:0:7}" <<<"$1"' _ "$rc" "$GSHA1" "$GSHA2"
 }
 
 # ---------------------------------------------------------------- [B] baseline
 step "[B] baseline: cluster, pod, PVC, run count, memory sentinel, code word in a fixed contextId"
 check "[B] hr_up" hr_up || stop "cluster hermes is not up"
 msg="$(gh_inputs_ok)" || stop "GitHub inputs: $msg"
+[[ -n $COMMIT_PUSH && -f $COMMIT_PUSH ]] || stop "set HR_COMMIT_PUSH to a script that commits and pushes main (D2 rollout from Git)"
 [[ -z $(timeout 30 git -c safe.directory="$HR_ROOT" status --porcelain) ]] || stop "the repo has uncommitted changes; D2 commits via commit-push (git add -A): commit or stash them first"
 check "[B] hermes-r Ready" wait_for 300 5 pod_ready || stop "pod $HNS/$HPOD not Ready"
 TS="$(date -u +%Y%m%d%H%M%S)"; CTX="hr-dur-$TS"; WORD="KESTREL-$TS"; SENT="Durability sentinel DUR-$TS (written by scripts/check-durability.sh, not by the model)"
@@ -192,13 +193,13 @@ check "[B] same contextId recalls $WORD before any disruption" grep -qF -- "$WOR
   || stop "conversation recall fails before any disruption (contextId $CTX)"
 printf 'CTX=%s\nWORD=%s\nMEM0=%s\nPVC0=%s\nN0=%s\n' "$CTX" "$WORD" "$MEM0" "$PVC0" "$N0" >"$DF/baseline.txt"
 
-# ---------------------------------------------------------------- [G6] unattended normal-branch PR
-step "[G6] unattended PR on an e2e/ branch: two commits, nothing touched in between"
+# ---------------------------------------------------------------- [PR] unattended normal-branch PR
+step "[PR] unattended PR on an e2e/ branch: two commits, nothing touched in between"
 F0=$(fails_now)
-open_sample --prefix e2e/ >"$DF/g6-pr.txt" 2>"$DF/g6-pr.err"
-GPR="$(sed -n 's/^PR_NUMBER=//p' "$DF/g6-pr.txt")"; GSHA1="$(sed -n 's/^HEAD_SHA=//p' "$DF/g6-pr.txt")"; GSHA2=""
-[[ $GPR =~ ^[0-9]+$ && $GSHA1 =~ ^[0-9a-f]{40}$ ]] && grep -q '^BRANCH=e2e/' "$DF/g6-pr.txt"
-verdict "[G6] e2e/ PR opened (PR ${GPR:-none} ${GSHA1:0:12})" $? || stop "could not open the e2e/ PR ($DF/g6-pr.err)"
+open_sample --prefix e2e/ >"$DF/e2e-pr.txt" 2>"$DF/e2e-pr.err"
+GPR="$(sed -n 's/^PR_NUMBER=//p' "$DF/e2e-pr.txt")"; GSHA1="$(sed -n 's/^HEAD_SHA=//p' "$DF/e2e-pr.txt")"; GSHA2=""
+[[ $GPR =~ ^[0-9]+$ && $GSHA1 =~ ^[0-9a-f]{40}$ ]] && grep -q '^BRANCH=e2e/' "$DF/e2e-pr.txt"
+verdict "[PR] e2e/ PR opened (PR ${GPR:-none} ${GSHA1:0:12})" $? || stop "could not open the e2e/ PR ($DF/e2e-pr.err)"
 commit_time() { gh_api GET "/repos/$GH_REPO/commits/$1" >/dev/null && jq -r '.commit.committer.date' "$GH_OUT"; }
 timeline() { # timeline PR SHA -> one line
   local c t j r
@@ -207,20 +208,20 @@ timeline() { # timeline PR SHA -> one line
   r="$(jq -r --arg m "<!-- hermes-review commit:$2 -->" '[.[] | select((.body // "") | contains($m)) | .submitted_at] | first // ""' "$DF/reviews-$1.json" 2>/dev/null)"
   echo "commit=$c bridge_task_sent=$t journal=$j review_submitted_at=$r"
 }
-check "[G6] review for commit 1 ${GSHA1:0:12} (25 min max)" wait_for "$(cap 1500)" 20 has_review "$GPR" "$GSHA1"
+check "[PR] review for commit 1 ${GSHA1:0:12} (25 min max)" wait_for "$(cap 1500)" 20 has_review "$GPR" "$GSHA1"
 sleep 75
 open_sample --prefix e2e/ --second-commit "$GPR" >"$DF/g6-pr-2.txt" 2>"$DF/g6-pr-2.err"
 GSHA2="$(sed -n 's/^HEAD_SHA=//p' "$DF/g6-pr-2.txt")"
-verdict "[G6] second commit pushed (${GSHA2:0:12})" "$([[ $GSHA2 =~ ^[0-9a-f]{40}$ && $GSHA2 != "$GSHA1" ]] && echo 0 || echo 1)"
-check "[G6] review for commit 2 ${GSHA2:0:12} (25 min max)" wait_for "$(cap 1500)" 20 has_review "$GPR" "$GSHA2"
+verdict "[PR] second commit pushed (${GSHA2:0:12})" "$([[ $GSHA2 =~ ^[0-9a-f]{40}$ && $GSHA2 != "$GSHA1" ]] && echo 0 || echo 1)"
+check "[PR] review for commit 2 ${GSHA2:0:12} (25 min max)" wait_for "$(cap 1500)" 20 has_review "$GPR" "$GSHA2"
 sleep 75; reviews_of "$GPR"
-check "[G6] exactly ONE COMMENT review on commit 1" one_comment "$GPR" "$GSHA1"
-check "[G6] exactly ONE COMMENT review on commit 2" one_comment "$GPR" "$GSHA2"
-gh_api GET "/repos/$GH_REPO/pulls/$GPR" >/dev/null && verdict "[G6] PR $GPR open, merged=false" "$(jq -e '.merged == false and .state == "open"' "$GH_OUT" >/dev/null && echo 0 || echo 1)"
-info "[G6] timeline commit 1" "$(timeline "$GPR" "$GSHA1")"
-info "[G6] timeline commit 2" "$(timeline "$GPR" "$GSHA2")"
-printf 'G6_PR=%s\nG6_SHA1=%s\nG6_SHA2=%s\n' "$GPR" "$GSHA1" "$GSHA2" >"$DF/g6.txt"
-(( $(fails_now) == F0 )) && RES[G6]=PASS
+check "[PR] exactly ONE COMMENT review on commit 1" one_comment "$GPR" "$GSHA1"
+check "[PR] exactly ONE COMMENT review on commit 2" one_comment "$GPR" "$GSHA2"
+gh_api GET "/repos/$GH_REPO/pulls/$GPR" >/dev/null && verdict "[PR] PR $GPR open, merged=false" "$(jq -e '.merged == false and .state == "open"' "$GH_OUT" >/dev/null && echo 0 || echo 1)"
+info "[PR] timeline commit 1" "$(timeline "$GPR" "$GSHA1")"
+info "[PR] timeline commit 2" "$(timeline "$GPR" "$GSHA2")"
+printf 'E2E_PR=%s\nE2E_SHA1=%s\nE2E_SHA2=%s\n' "$GPR" "$GSHA1" "$GSHA2" >"$DF/e2e-pr-facts.txt"
+(( $(fails_now) == F0 )) && RES[PR]=PASS
 
 # ---------------------------------------------------------------- [D1] pod delete mid-run
 step "[D1] pod delete mid-run on a sample/ PR"
@@ -298,7 +299,7 @@ state_block D3 "$OLD"
 
 # ---------------------------------------------------------------- end
 step "End state"
-ALL=PASS; for x in G6 D1 D2 D3; do [[ ${RES[$x]} == PASS ]] || ALL=FAIL; done
-echo "SUMMARY: durability $ALL D1=${RES[D1]} D2=${RES[D2]} D3=${RES[D3]} G6=${RES[G6]}" | tee -a "$RESULTS"
+ALL=PASS; for x in PR D1 D2 D3; do [[ ${RES[$x]} == PASS ]] || ALL=FAIL; done
+echo "SUMMARY: durability $ALL D1=${RES[D1]} D2=${RES[D2]} D3=${RES[D3]} PR=${RES[PR]}" | tee -a "$RESULTS"
 summary
 [[ $ALL == PASS ]]
